@@ -41,7 +41,7 @@ async def get_thread(
         description="cursor из предыдущего ответа",
     ),
 ) -> ThreadPageResponse | None:
-    """OP и страница последних или более старых ответов"""
+    """первый пост и страница последних или более старых ответов"""
 
     post_cursor = decode_post_cursor(cursor, thread_id)
     thread = await threads_service.get_thread(thread_id, post_cursor, limit)

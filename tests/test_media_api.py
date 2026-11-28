@@ -1,4 +1,4 @@
-"""HTTP-проверки image upload без test postgresql и redis"""
+"""проверки загрузки изображений через http без postgresql и redis"""
 
 from datetime import UTC, datetime
 from pathlib import Path

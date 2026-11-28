@@ -69,7 +69,7 @@ class MediaSettings(BaseModel):
     max_total_size_mib: int = Field(default=200, ge=1, le=500)
     # false закрывает загрузку на всём сайте до проверки конкретной доски
     uploads_enabled: bool = True
-    # false оставляет загрузку только staff - пригодится для закрытой доски
+    # false требует действующий аккаунт для загрузки
     allow_anonymous_uploads: bool = True
 
     @model_validator(mode="before")
@@ -186,7 +186,7 @@ class AppearanceSettings(BaseModel):
         pattern=r"^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*$",
     )
 
-    # CSS-переменные стилей (пары «имя: значение»)
+    # словарь css-переменных по имени
     style_vars: dict[str, str] = Field(default_factory=dict)
 
 

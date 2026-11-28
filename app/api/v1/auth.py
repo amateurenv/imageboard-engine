@@ -1,4 +1,4 @@
-"""маршруты авторизации сотрудников"""
+"""маршруты регистрации и сессий пользователей"""
 
 from secrets import token_urlsafe
 
@@ -96,7 +96,7 @@ async def logout(
 
 @router.get("/me", response_model=UserPublic)
 async def me(user: CurrentUserDependency) -> UserPublic:
-    """данные текущего сотрудника"""
+    """данные пользователя из действующей сессии"""
 
     return UserPublic(
         id=user.id,

@@ -125,7 +125,7 @@ class BoardCreate(BaseModel):
 
 
 class BoardUpdate(BaseModel):
-    """изменить доску (данные из запроса, пустые — не менять)"""
+    """изменить доску (пустые поля сохраняют прежние значения)"""
 
     # новое название, пустая строка не допустима
     title: str | None = Field(default=None, min_length=1, max_length=1000)

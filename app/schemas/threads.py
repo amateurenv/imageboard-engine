@@ -100,7 +100,7 @@ class PostCreate(BaseModel):
     # неизвестные поля в публичном запросе считаются ошибкой
     model_config = ConfigDict(extra="forbid")
 
-    # имя автора, пустое или None — анонимно
+    # пустое имя автора заменяется именем анонима
     author_name: str | None = Field(default=None, max_length=500)
     # без медиа пустой текст не имеет смысла
     body: str = Field(min_length=1, max_length=100000)

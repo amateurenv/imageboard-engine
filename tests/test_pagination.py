@@ -169,7 +169,7 @@ async def test_service_returns_thread_page_with_next_cursor() -> None:
 
 @pytest.mark.anyio
 async def test_service_returns_op_and_replies_in_time_order() -> None:
-    """OP не дублируется, а ответы приходят от старого к новому"""
+    """первый пост вынесен отдельно, ответы идут от старого к новому"""
 
     service = ThreadsService(FakeThreadsRepository(), SiteSettings())
 

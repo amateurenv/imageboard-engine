@@ -335,7 +335,7 @@ class ThreadsService:
         thread_url: str = "",
         media: tuple[PublicMediaRecord, ...] | None = None,
     ) -> PostSummary:
-        """данные поста, для анонимов — имя из localization"""
+        """данные поста с именем по умолчанию из настроек локализации"""
 
         return PostSummary(
             id=post.id,

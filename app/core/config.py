@@ -6,12 +6,11 @@ from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-# BaseSettings читает переменные окружения, SettingsConfigDict задаёт правила
+# правила чтения окружения задаёт SettingsConfigDict
 from pydantic import Field, PostgresDsn, RedisDsn, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-# BaseSettings превращает этот класс в проверяемые настройки
 class Settings(BaseSettings):
     """настройки приложения"""
 
@@ -22,7 +21,7 @@ class Settings(BaseSettings):
     # debug режим, строка true или false из .env станет bool
     app_debug: bool = False
 
-    # IP доверенных reverse proxy через запятую, пустая строка безопасна по умолчанию
+    # адреса доверенных прокси через запятую, пустая строка отключает доверие
     trusted_proxy_ips: str = ""
 
     # адрес postgresql из DATABASE_URL в .env
@@ -120,7 +119,6 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """создать настройки один раз для всего процесса"""
 
-    # Settings читает .env и проверяет типы
     # noinspection PyArgumentList
     # mypy не видит значения из .env, а pydantic проверит их при создании Settings
     return Settings()  # type: ignore[call-arg]

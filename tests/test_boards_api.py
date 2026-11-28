@@ -38,7 +38,7 @@ def get_fake_boards_service() -> FakeBoardsService:
 
 @pytest.mark.anyio
 async def test_list_boards_returns_public_data() -> None:
-    """GET /api/v1/boards возвращает публичный список досок"""
+    """маршрут чтения возвращает публичный список досок"""
 
     # временно заменяем настоящую зависимость тестовой версией
     app.dependency_overrides[get_boards_service] = get_fake_boards_service

@@ -93,7 +93,7 @@ def _write_animated_webp(source: Image.Image, target: Path) -> None:
                 raise ValueError("animation frame duration is invalid")
             durations.append(duration)
         source.seek(0)
-        # Pillow's WebP encoder iterates source.n_frames itself, so append_images is not needed
+        # кодировщик WebP сам читает все кадры источника
         source.save(
             output,
             "WEBP",

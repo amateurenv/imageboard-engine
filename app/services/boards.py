@@ -132,7 +132,7 @@ class BoardsService:
         if current is None:
             return None
 
-        # None в запросе значит «не менять», поэтому мержим с текущими значениями
+        # сохраняем текущее значение для полей со значением None
         values = asdict(current)
         values.update(update.model_dump(exclude_none=True))
 

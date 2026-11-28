@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, IPvAnyAddress
 
 
 class ThreadUpdateAdmin(BaseModel):
-    """изменить тред из админки (пустые поля — не менять)"""
+    """изменить тред из админки (пустые поля сохраняют прежние значения)"""
 
     subject: str | None = Field(default=None, max_length=1000)
     is_sticky: bool | None = None

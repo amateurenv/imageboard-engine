@@ -2548,7 +2548,7 @@ async def test_video_upload_worker_visibility_and_cleanup(
 async def test_video_upload_rejects_bad_inputs_and_enforces_byte_limit(
     http_client: AsyncClient, tmp_path: Path,
 ) -> None:
-    """MP4 проверяется по фактическому container, виду потока и параметрам"""
+    """проверить контейнер MP4, тип потока и технические ограничения"""
 
     await register(http_client, "alice")
     await login(http_client, "alice", "profile-password")

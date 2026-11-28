@@ -91,17 +91,14 @@ PostgreSQL. Сервис отвечает за policy и транзакцию. P
 ## Локальный запуск
 
 Нужны Python 3.14, PostgreSQL и Redis. Проверенный Linux-стек использует
-Ubuntu 24.04, PostgreSQL 16 и Redis 7. Для полного медиацикла установи FFmpeg
-с FFprobe, `librlottie0-1`, `util-linux` и Nginx. Требования к кодекам и
-выдаче перечислены в [инструкции по развёртыванию](docs/production.md).
+Ubuntu 24.04, PostgreSQL 16 и Redis 7. Назначение пакетов, установка из lock-файла
+и системные зависимости описаны в [руководстве по зависимостям](docs/dependencies.md).
 
 ```bash
-git clone https://github.com/amateurenv/imageboard-engine.git
+git clone --branch main3 https://github.com/amateurenv/imageboard-engine.git
 cd imageboard-engine
-python3.14 -m venv .venv
+sh scripts/setup_portable.sh
 source .venv/bin/activate
-python -m pip install --require-hashes -r requirements.lock
-python -m pip install --no-deps -e .
 ```
 
 Создай локальную базу и роль. Пароль ниже - только пример, для своего окружения
@@ -172,20 +169,6 @@ set +a
 pytest
 ```
 
-Зависимости закреплены в `requirements.lock` вместе с хешами. Для чистого
-окружения установи их так:
-
-```bash
-python -m pip install --require-hashes -r requirements.lock
-python -m pip install --no-deps -e .
-```
-
-После изменения `pyproject.toml` обнови lock-файл той же версией `pip-tools`:
-
-```bash
-pip-compile --strip-extras --extra dev --generate-hashes --output-file requirements.lock pyproject.toml
-```
-
 Для очистки истёкших сессий, claims и файлов по расписанию запускай:
 
 ```bash
@@ -193,10 +176,6 @@ python -m scripts.cleanup_sessions
 python -m scripts.cleanup_posting_claims
 python -m scripts.cleanup_media_files
 ```
-
-После входа сервер устанавливает читаемую cookie `csrf_token`. Передавай её
-в `X-CSRF-Token` при изменениях через административные и profile-маршруты,
-self-delete по аккаунту и выходе.
 
 На финальном ревью WebM в WSL Ubuntu 24.04 с Python 3.14.10 и FFmpeg 6.1.1
 прошли Ruff, MyPy по 85 файлам и `git diff --check`. Полный pytest дал 222

@@ -49,7 +49,6 @@ async def load_site_settings(pool: SiteSettingsLoadPool) -> SiteSettings:
         # asyncpg отдаёт jsonb как текст, json.loads превращает его в dict
         settings_data[row["key"]] = json.loads(row["value"])
 
-    # Pydantic проверит типы, лимиты и неизвестные поля
     return SiteSettings.model_validate(settings_data)
 
 

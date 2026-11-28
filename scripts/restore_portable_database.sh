@@ -19,6 +19,6 @@ if [ -z "$database_url" ]; then
     exit 1
 fi
 
-# --clean намеренно удаляет объекты только в новой базе, поэтому выше есть защита
+# опция --clean удаляет объекты в указанной базе, её пустоту проверяет оператор
 pg_restore --clean --if-exists --no-owner --dbname="$database_url" backups/postgres.dump
 echo "дамп восстановлен"

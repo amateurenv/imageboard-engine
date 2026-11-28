@@ -1,4 +1,4 @@
-"""read-only выдача готовых derivative media через internal nginx"""
+"""выдача готовых производных через внутренний маршрут nginx"""
 
 from fastapi import APIRouter, HTTPException, Response
 
@@ -7,7 +7,8 @@ from app.api.dependencies import MediaDeliveryServiceDependency, OptionalCurrent
 router = APIRouter(prefix="/media", tags=["media-delivery"])
 
 
-@router.api_route("/{public_key}/{asset_kind}", methods=["GET", "HEAD"])
+@router.head("/{public_key}/{asset_kind}", operation_id="head_media_derivative")
+@router.get("/{public_key}/{asset_kind}", operation_id="get_media_derivative")
 async def get_media_derivative(
     public_key: str,
     asset_kind: str,

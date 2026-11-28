@@ -76,7 +76,7 @@ class IpBansRepository:
     async def create(self, ip: str, reason: str | None, actor_id: int | None) -> IpBanRecord:
         """забанить ip"""
 
-        # RETURNING сразу показывает повторный ban и не требует второго запроса
+        # отсутствие строки в RETURNING означает повторный бан
         row = await self._postgres_pool.fetchrow(CREATE_SQL, ip, reason, actor_id)
         record = None if row is None else _to_record(row)
         if record is None:

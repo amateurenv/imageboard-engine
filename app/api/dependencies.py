@@ -224,7 +224,7 @@ type StaffServiceDependency = Annotated[
 
 
 async def get_current_user(request: Request) -> UserRecord:
-    """вернуть сотрудника по сессионному токену из cookie"""
+    """вернуть пользователя по сессионному токену из cookie"""
 
     token = request.cookies.get(SESSION_COOKIE)
     if token is None:

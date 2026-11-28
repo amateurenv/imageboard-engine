@@ -1,4 +1,4 @@
-"""формы запросов и ответов для сотрудников"""
+"""формы запросов и ответов для регистрации и сессий"""
 
 from datetime import datetime
 
@@ -9,7 +9,7 @@ STAFF_ROLES = ("owner", "admin", "moderator")
 
 
 class UserPublic(BaseModel):
-    """данные сотрудника для внешнего api"""
+    """данные пользователя для внешнего api"""
 
     id: int
     login: str

@@ -51,7 +51,7 @@ async def test_delivery_service_builds_only_expected_internal_path() -> None:
 
 @pytest.mark.anyio
 async def test_media_endpoint_returns_accel_headers_and_hides_unknown_key() -> None:
-    """HTTP endpoint отдаёт nginx заголовок, но не byte stream или путь storage"""
+    """маршрут отдаёт заголовок nginx и скрывает путь к файлу"""
 
     service = MediaDeliveryService(cast(MediaDeliveryRepository, FakeDeliveryRepository()))
     app.dependency_overrides = {
@@ -75,6 +75,14 @@ async def test_media_endpoint_returns_accel_headers_and_hides_unknown_key() -> N
     assert head.status_code == 200
     assert head.headers["x-accel-redirect"] == "/_imageboard_media/previews/42.webp"
     assert unknown.status_code == 404
+
+
+def test_media_operations_have_distinct_openapi_ids() -> None:
+    """дать генератору клиента отдельные операции чтения медиа и заголовков"""
+
+    operations = app.openapi()["paths"]["/media/{public_key}/{asset_kind}"]
+    assert operations["get"]["operationId"] == "get_media_derivative"
+    assert operations["head"]["operationId"] == "head_media_derivative"
 
 
 def test_nginx_template_keeps_derivatives_internal() -> None:
