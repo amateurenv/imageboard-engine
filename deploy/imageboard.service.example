@@ -1,0 +1,23 @@
+[Unit]
+Description=Imageboard Engine
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/imageboard-media
+
+[Service]
+Type=exec
+User=imageboard
+WorkingDirectory=/srv/imageboard-engine
+EnvironmentFile=/etc/imageboard-engine.env
+ExecStart=/srv/imageboard-engine/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1 --ws websockets --ws-max-size 2048 --ws-max-queue 4 --ws-per-message-deflate false
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/imageboard-media
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

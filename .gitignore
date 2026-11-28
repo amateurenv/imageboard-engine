@@ -1,4 +1,4 @@
-# Python
+# артефакты python
 venv/
 .venv/
 __pycache__/
@@ -9,23 +9,31 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Secrets and local overrides
+# секреты и локальные настройки
 .env
 .env.*
 !.env.example
+!.env.test.example
 docker-compose.override.yml
 
-# Local databases
+# локальные базы
 *.db
 *.sqlite3
 postgres-data/
 redis-data/
 
-# User-generated media and logs
+# пользовательские медиа и журналы
 uploads/
 media/
 *.log
 
-# IDE and OS
+# локальные бэкапы и архивы для переноса
+*.dump
+*.pgdump
+*.sql.gz
+*.bak
+backups/
+
+# файлы редакторов и системы
 .idea/
 .DS_Store

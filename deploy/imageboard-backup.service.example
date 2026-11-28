@@ -1,0 +1,20 @@
+[Unit]
+Description=Back up PostgreSQL and Imageboard media
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/imageboard-media /srv/imageboard-backups
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/imageboard-backup.env
+ExecStart=/bin/bash /srv/imageboard-engine/deploy/backup.sh
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/imageboard-backups
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=5min

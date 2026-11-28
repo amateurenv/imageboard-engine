@@ -1,0 +1,18 @@
+[Unit]
+Description=Start the due Imageboard backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/imageboard-backup.env
+Environment=PGCONNECT_TIMEOUT=5
+StateDirectory=imageboard-backup-schedule
+StateDirectoryMode=0700
+ExecStart=/bin/bash /srv/imageboard-engine/deploy/backup-schedule.sh
+TimeoutStartSec=30s
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077

@@ -3,7 +3,6 @@
 # redis python пакет, его asyncio модуль не блокирует event loop fastapi
 from redis.asyncio import Redis
 
-# Settings содержит проверенный REDIS_URL из .env
 from app.core.config import Settings
 
 
