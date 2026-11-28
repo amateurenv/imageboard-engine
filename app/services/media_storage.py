@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 _writer_fd: ContextVar[int | None] = ContextVar("media_writer_fd", default=None)
+_DELIVERY_DIRECTORIES = frozenset({"display", "previews", "audio", "voice", "video", "stickers"})
 
 
 def writer_fds() -> tuple[int, ...]:
@@ -28,8 +29,9 @@ class MediaStorageError(ValueError):
 class MediaStorage:
     """создавать и удалять только обычные файлы внутри одного корня"""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, delivery_group_id: int | None = None) -> None:
         self._root = root.resolve()
+        self._delivery_group_id = delivery_group_id
 
     @property
     def root(self) -> Path:
@@ -68,8 +70,18 @@ class MediaStorage:
 
         path = self.resolve(relative_path)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(path.parent, 0o700)
+        group_id = self._delivery_group(path.parent)
+        if group_id is None:
+            os.chmod(path.parent, 0o700)
+        else:
+            os.chown(path.parent, -1, group_id)
+            os.chmod(path.parent, 0o710)
         return path
+
+    def _delivery_group(self, directory: Path) -> int | None:
+        if directory.parent == self._root and directory.name in _DELIVERY_DIRECTORIES:
+            return self._delivery_group_id
+        return None
 
     def open_new(self, relative_path: str) -> tuple[int, Path]:
         """открыть новый файл без перехода по symlink и без перезаписи"""
@@ -85,8 +97,13 @@ class MediaStorage:
         """атомарно опубликовать готовый внутренний файл в разрешённом месте"""
 
         destination = self.prepare_parent(relative_path)
+        group_id = self._delivery_group(destination.parent)
+        if group_id is None:
+            os.chmod(temporary_path, 0o600)
+        else:
+            os.chown(temporary_path, -1, group_id)
+            os.chmod(temporary_path, 0o640)
         os.replace(temporary_path, destination)
-        os.chmod(destination, 0o600)
         self.sync_directory(destination.parent)
         if temporary_path.parent != destination.parent:
             self.sync_directory(temporary_path.parent)

@@ -320,7 +320,9 @@ async def run_worker() -> None:
     """бесконечный цикл обработки закрытой postgresql очереди"""
 
     settings = get_settings()
-    storage = MediaStorage(settings.media_storage_root)
+    storage = MediaStorage(
+        settings.media_storage_root, delivery_group_id=settings.media_delivery_group_id
+    )
     redis_client = create_redis_client(settings)
     pool = await create_postgres_pool(settings)
     repository = MediaRepository(pool)

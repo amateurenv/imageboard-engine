@@ -50,7 +50,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         # upload и worker используют один закрытый корень, который пока не раздаётся наружу
         application.state.media_storage_root = settings.media_storage_root
-        storage = MediaStorage(settings.media_storage_root)
+        storage = MediaStorage(
+            settings.media_storage_root, delivery_group_id=settings.media_delivery_group_id
+        )
         quota = MediaQuota(postgres_pool, storage, settings)
         application.state.media_quota = quota
         spool_probe = storage.resolve(".spool/ready")

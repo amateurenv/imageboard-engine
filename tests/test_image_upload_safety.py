@@ -1,5 +1,8 @@
 """unit-проверки image-only quarantine без postgres и redis"""
 
+import os
+import stat
+import sys
 from io import BytesIO
 from pathlib import Path
 from typing import cast
@@ -210,6 +213,27 @@ async def test_stream_limit_removes_partial_quarantine_file(tmp_path: Path) -> N
         await service._stream_to_quarantine(upload, "quarantine/limited.image", policy)
     assert error.value.code is MediaPolicyCode.MEDIA_FILE_TOO_LARGE
     assert not storage.resolve("quarantine/limited.image").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="права выдачи на linux")
+def test_delivery_group_can_read_only_published_derivatives(tmp_path: Path) -> None:
+    group_id = os.getgid()
+    storage = MediaStorage(tmp_path, delivery_group_id=group_id)
+    descriptor, source = storage.open_new("quarantine/source.jpg")
+    os.close(descriptor)
+    descriptor, temporary = storage.open_new(".work/display.webp.tmp")
+    os.close(descriptor)
+    assert stat.S_IMODE(temporary.stat().st_mode) == 0o600
+    storage.replace_from_temporary(temporary, "display/42.webp")
+
+    display = storage.resolve("display/42.webp")
+    assert stat.S_IMODE(display.stat().st_mode) == 0o640
+    assert display.stat().st_gid == group_id
+    assert stat.S_IMODE(display.parent.stat().st_mode) == 0o710
+    assert display.parent.stat().st_gid == group_id
+    assert stat.S_IMODE(source.stat().st_mode) == 0o600
+    assert stat.S_IMODE(source.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(temporary.parent.stat().st_mode) == 0o700
 
 
 def test_worker_derivatives_stay_inside_storage_and_drop_metadata(tmp_path: Path) -> None:

@@ -39,6 +39,7 @@ class Settings(BaseSettings):
 
     # корень закрытого media storage, не подключать к static или reverse proxy на этом этапе
     media_storage_root: Path = Path("media")
+    media_delivery_group_id: int | None = Field(default=None, ge=1)
     media_storage_max_bytes: int = Field(default=8 * 1024**3, gt=0, le=2**63 - 1)
     media_storage_min_free_bytes: int = Field(default=256 * 1024**2, gt=0, le=2**63 - 1)
     media_upload_max_file_bytes: int = Field(

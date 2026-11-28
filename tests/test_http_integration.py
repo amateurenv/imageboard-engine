@@ -90,13 +90,16 @@ async def nginx_client(
         address.close()
 
         template = (PROJECT_ROOT / "deploy/nginx.conf.example").read_text(encoding="utf-8")
+        https_block = next(
+            block for block in template.split("\nserver {") if "listen 443 ssl" in block
+        )
         lines = [
-            line for line in template.splitlines()
-            if not line.strip().startswith(("ssl_certificate", "server_name"))
+            line for line in https_block.splitlines()
+            if not line.strip().startswith(("listen ", "ssl_", "server_name "))
         ]
-        server_config = "\n".join(lines).replace(
-            "listen 443 ssl http2;", f"listen 127.0.0.1:{port};",
-        ).replace("/srv/imageboard-media", str(root)).replace(
+        server_config = (f"server {{\n    listen 127.0.0.1:{port};\n" + "\n".join(lines)).replace(
+            "/srv/imageboard-media", str(root),
+        ).replace(
             "127.0.0.1:8000", f"127.0.0.1:{upstream.getsockname()[1]}",
         )
         config = tmp_path / "nginx.conf"
