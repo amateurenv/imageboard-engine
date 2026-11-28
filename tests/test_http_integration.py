@@ -35,6 +35,7 @@ from app.api.dependencies import (
 from app.api.system import router as system_router
 from app.api.v1.ws import router as ws_router
 from app.core.config import get_settings
+from app.core.maintenance import Maintenance
 from app.core.security import CSRF_COOKIE, SESSION_COOKIE, hash_password, hash_token
 from app.core.site_settings import SiteSettings
 from app.main import app
@@ -537,6 +538,7 @@ async def http_client(
     app.state.media_storage_root = Path(test_mount) if test_mount else tmp_path / "media"
     storage = MediaStorage(app.state.media_storage_root)
     monkeypatch.setattr(app.state, "media_quota", MediaQuota(pool, storage), raising=False)
+    monkeypatch.setattr(app.state, "maintenance", Maintenance(storage.root), raising=False)
     if not before_quota:
         await inventory_media_storage(app.state.media_quota)
     monkeypatch.setattr(tempfile, "tempdir", str(storage.prepare_parent(".spool/ready").parent))
@@ -589,7 +591,7 @@ async def realtime_application(redis: Redis):
     channel = f"test:realtime:{uuid.uuid4().hex}"
     pool = app.state.postgres_pool
     manager = WebSocketManager(redis, channel)
-    relay = asyncio.create_task(publish_pending_events(pool, redis, channel))
+    relay = asyncio.create_task(publish_pending_events(pool, redis, channel, app.state.maintenance))
     listener = asyncio.create_task(manager.consume_redis())
     settings = get_settings().model_copy(update={
         "realtime_enabled": True,
@@ -1384,6 +1386,64 @@ async def test_self_delete_for_anonymous_and_accounts(http_client: AsyncClient) 
         "DELETE", f"/api/v1/threads/{account_thread_id}", headers=alice_csrf, json={}
     )
     assert own_delete.status_code == 204
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(sys.platform != "linux", reason="блокировки бэкапа на linux")
+async def test_backup_maintenance_keeps_reads_and_blocks_writes(http_client: AsyncClient) -> None:
+    import fcntl
+
+    csrf = await login(http_client, "owner", "owner-password")
+    board = await http_client.post(
+        "/api/v1/admin/boards", headers=csrf, json={"slug": "backup", "title": "Backup"},
+    )
+    assert board.status_code == 200
+    board_url = "/api/v1/boards/backup"
+    claim = (await http_client.post(f"{board_url}/posting-claims")).json()["token"]
+    upload = await http_client.post(
+        f"{board_url}/media", data={"posting_claim_token": claim},
+        files={"file": ("image.png", image_bytes("PNG"), "image/png")},
+    )
+    assert upload.status_code == 201
+    media_id = upload.json()["id"]
+    storage = app.state.media_quota.storage
+    repository = MediaRepository(app.state.postgres_pool)
+    claimed = await repository.claim_by_id(
+        media_id, max_attempts=MAX_PROCESSING_ATTEMPTS, lease_duration=PROCESSING_LEASE,
+    )
+    assert claimed is not None
+    await process_job(repository, media_id, storage, expected_lease=claimed.processing_lease_until)
+    created = await http_client.post(f"{board_url}/threads", json={
+        "body": "opening", "posting_claim_token": claim, "media_ids": [media_id],
+    })
+    assert created.status_code == 201
+    thread_url = f"/api/v1/threads/{created.json()['thread']['id']}"
+    media_url = created.json()["posts"][0]["media"][0]["display_url"]
+
+    descriptor = os.open(storage.root / ".locks/backup-admission", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for path in ("/api/v1/boards", board_url, f"{board_url}/threads", thread_url, media_url):
+            assert (await http_client.get(path)).status_code == 200
+        assert (await http_client.head(media_url)).status_code == 200
+        for method, path in (
+            ("POST", f"{thread_url}/posts"), ("POST", f"{board_url}/media"),
+            ("POST", "/api/v1/auth/login"), ("DELETE", thread_url),
+        ):
+            rejected = await http_client.request(method, path, json={"body": "draft"})
+            assert rejected.status_code == 503
+            assert rejected.json() == {"detail": {
+                "code": "maintenance_read_only",
+                "message": "Выполняется резервное копирование. Попробуйте позже",
+            }}
+        assert await cleanup_media_files(repository=repository, storage=storage) == 0
+        assert (await http_client.get(thread_url)).json()["replies"] == []
+    finally:
+        os.close(descriptor)
+
+    reply = await http_client.post(f"{thread_url}/posts", json={"body": "draft"})
+    assert reply.status_code == 200
+    assert reply.json()["body"] == "draft"
 
 
 @pytest.mark.anyio

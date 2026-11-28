@@ -9,12 +9,14 @@ from asyncpg import Pool
 from fastapi import FastAPI
 
 from app.api.admin_ui import router as admin_ui_router
+from app.api.maintenance import MaintenanceMiddleware
 from app.api.media_delivery import router as media_delivery_router
 from app.api.system import router as system_router
 from app.api.v1.router import router as api_v1_router
 from app.api.v1.ws import router as ws_router
 from app.core.config import get_settings
 from app.core.database import close_postgres_pool, create_postgres_pool
+from app.core.maintenance import Maintenance
 from app.core.redis import close_redis_client, create_redis_client
 from app.core.site_settings_repository import load_site_settings
 from app.services.media_quota import MediaQuota
@@ -55,9 +57,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         quota = MediaQuota(postgres_pool, storage, settings)
         application.state.media_quota = quota
-        spool_probe = storage.resolve(".spool/ready")
-        if settings.app_env != "production" or storage.root.is_mount():
-            spool_probe = storage.prepare_parent(".spool/ready")
+        quota.verify_mount()
+        maintenance = Maintenance(storage.root)
+        application.state.maintenance = maintenance
+        spool_probe = storage.prepare_parent(".spool/ready")
         tempfile.tempdir = str(spool_probe.parent)
     except Exception:
         # закрываем уже созданные подключения при неудачном запуске
@@ -72,7 +75,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     realtime_tasks = (
         asyncio.create_task(manager.consume_redis()),
         asyncio.create_task(
-            publish_pending_events(postgres_pool, redis_client, settings.realtime_channel)
+            publish_pending_events(
+                postgres_pool, redis_client, settings.realtime_channel, maintenance,
+            )
         ),
     )
 
@@ -103,6 +108,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(MaintenanceMiddleware)
 
 # подключаем служебные маршруты без версии
 app.include_router(system_router)

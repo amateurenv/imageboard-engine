@@ -18,5 +18,5 @@ ReadWritePaths=/srv/imageboard-backups
 NoNewPrivileges=true
 PrivateTmp=true
 UMask=0077
-KillMode=mixed
+KillMode=control-group
 TimeoutStopSec=5min

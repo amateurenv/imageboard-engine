@@ -98,7 +98,7 @@ def test_pagination_sql_uses_keyset_and_limit_plus_one() -> None:
 
     assert "OFFSET" not in LIST_THREADS_PAGE_SQL
     assert "LIMIT $5" in LIST_THREADS_PAGE_SQL
-    assert "(bumped_at, id)" in LIST_THREADS_PAGE_SQL
+    assert "(t.bumped_at, t.id)" in LIST_THREADS_PAGE_SQL
     assert "OFFSET" not in GET_THREAD_REPLIES_PAGE_SQL
     assert "LIMIT $4" in GET_THREAD_REPLIES_PAGE_SQL
 

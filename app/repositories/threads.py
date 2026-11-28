@@ -17,7 +17,7 @@ WHERE t.board_id = $1
         OR t.is_sticky < $2
         OR (
             t.is_sticky = $2
-            AND (bumped_at, id) < ($3::timestamptz, $4::bigint)
+            AND (t.bumped_at, t.id) < ($3::timestamptz, $4::bigint)
         )
     )
 ORDER BY t.is_sticky DESC, t.bumped_at DESC, t.id DESC

@@ -22,20 +22,10 @@ flock -n 9
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 destination="$backup_root/imageboard-$stamp"
 pending=$(mktemp -d -- "$backup_root/.imageboard-$stamp.XXXXXXXX")
-resume=()
-
-resume_services() {
-    local unit status=0
-    for unit in "${resume[@]}"; do
-        systemctl start "$unit" || status=1
-    done
-    return "$status"
-}
 
 finish() {
     local status=$?
     trap - EXIT
-    resume_services || status=1
     if [[ -n "$pending" ]]; then
         rm -f -- "$pending/database.dump" "$pending/media.tar" "$pending/SHA256SUMS" || status=1
         rmdir -- "$pending" || status=1
@@ -46,29 +36,18 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# запоминаем только включённые процессы и сначала останавливаем таймер очистки
-for unit in imageboard.service imageboard-media-worker.service imageboard-cleanup.timer; do
-    state=$(systemctl show --property=ActiveState --value "$unit")
-    case "$state" in
-        active|activating|reloading) resume+=("$unit") ;;
-        inactive|failed) ;;
-        *) echo "unexpected state for $unit: $state" >&2; exit 1 ;;
-    esac
-done
-systemctl stop imageboard-cleanup.timer
-systemctl stop imageboard.service imageboard-media-worker.service imageboard-cleanup.service
+# закрываем допуск новых записей, затем ждём завершения допущенных операций
+exec 7<"$media_root/.locks/backup-admission"
+exec 8<"$media_root/.locks/backup-writers"
+flock -x 7
+echo 'backup: waiting for active writers'
+flock -x 8
 
 # сохраняем базу и том в одном окне без записи, включая маркер и незавершённые задачи
 pg_dump --no-password --format=custom --file="$pending/database.dump"
 tar --create --file="$pending/media.tar" --directory="$media_root" \
     --one-file-system --numeric-owner --acls --xattrs \
     --exclude='./.spool' --exclude='./.nginx-body' .
-resume_status=0
-if resume_services; then
-    resume=()
-else
-    resume_status=1
-fi
 
 # публикуем копию атомарно на том же томе и только потом удаляем старые копии
 pg_restore --list "$pending/database.dump" >/dev/null
@@ -104,4 +83,3 @@ while ((${#copies[@]} > 7)); do
     copies=("${copies[@]:1}")
 done
 echo "backup complete: $destination"
-exit "$resume_status"

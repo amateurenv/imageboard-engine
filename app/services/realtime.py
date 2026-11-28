@@ -8,6 +8,7 @@ from asyncpg import Pool, PostgresError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from app.core.maintenance import Maintenance
 from app.repositories.realtime import (
     RealtimeRepository,
     delete_published_events,
@@ -47,7 +48,9 @@ async def subscribe(
     return True
 
 
-async def publish_pending_events(pool: Pool, redis: Redis, channel: str) -> None:
+async def publish_pending_events(
+    pool: Pool, redis: Redis, channel: str, maintenance: Maintenance
+) -> None:
     """публиковать уже сохранённые события и повторять пачку после сбоя"""
 
     delay = POLL_SECONDS
@@ -55,23 +58,27 @@ async def publish_pending_events(pool: Pool, redis: Redis, channel: str) -> None
     loop = asyncio.get_running_loop()
     while True:
         try:
-            async with pool.acquire(timeout=PUBLISH_TIMEOUT) as connection:
-                async with connection.transaction():
-                    rows = await lock_pending_events(connection, BATCH_SIZE)
-                    if rows:
-                        age = (datetime.now(UTC) - rows[0]["created_at"]).total_seconds()
-                        if age >= BACKLOG_WARNING_SECONDS and loop.time() >= warning_at:
-                            logger.warning("возраст очереди realtime %.0f с", age)
-                            warning_at = loop.time() + BACKLOG_WARNING_SECONDS
-                        # проверяем наличие как минимум одного подписчика до снятия записи
-                        async with asyncio.timeout(PUBLISH_TIMEOUT):
-                            for row in rows:
-                                subscribers = await redis.publish(
-                                    channel, read_event(row).model_dump_json()
-                                )
-                                if subscribers == 0:
-                                    raise RedisError("realtime has no redis listener")
-                        await delete_published_events(connection, [row["id"] for row in rows])
+            with maintenance.write() as allowed:
+                if not allowed:
+                    await asyncio.sleep(POLL_SECONDS)
+                    continue
+                async with pool.acquire(timeout=PUBLISH_TIMEOUT) as connection:
+                    async with connection.transaction():
+                        rows = await lock_pending_events(connection, BATCH_SIZE)
+                        if rows:
+                            age = (datetime.now(UTC) - rows[0]["created_at"]).total_seconds()
+                            if age >= BACKLOG_WARNING_SECONDS and loop.time() >= warning_at:
+                                logger.warning("возраст очереди realtime %.0f с", age)
+                                warning_at = loop.time() + BACKLOG_WARNING_SECONDS
+                            # проверяем наличие как минимум одного подписчика до снятия записи
+                            async with asyncio.timeout(PUBLISH_TIMEOUT):
+                                for row in rows:
+                                    subscribers = await redis.publish(
+                                        channel, read_event(row).model_dump_json()
+                                    )
+                                    if subscribers == 0:
+                                        raise RedisError("realtime has no redis listener")
+                            await delete_published_events(connection, [row["id"] for row in rows])
         except (OSError, PostgresError, RedisError, TimeoutError) as error:
             logger.warning("публикация realtime будет повторена: %s", type(error).__name__)
             await asyncio.sleep(delay)

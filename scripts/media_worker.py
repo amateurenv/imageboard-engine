@@ -13,6 +13,7 @@ from PIL import Image, ImageOps
 
 from app.core.config import get_settings
 from app.core.database import close_postgres_pool, create_postgres_pool
+from app.core.maintenance import Maintenance
 from app.core.redis import close_redis_client, create_redis_client
 from app.repositories.media import MediaRecord, MediaRepository
 from app.services.audio_processing import FFmpegMediaProcessor
@@ -316,6 +317,41 @@ async def process_job(
             raise
 
 
+async def _process_next_job(repository: MediaRepository, storage: MediaStorage) -> bool:
+    """завершить обработку одной задачи вместе с её состоянием в очереди"""
+
+    recovered = await repository.recover_expired(max_attempts=MAX_PROCESSING_ATTEMPTS)
+    if recovered:
+        logger.warning("recovered %s expired media job(s)", len(recovered))
+
+    media = await repository.claim_next(
+        max_attempts=MAX_PROCESSING_ATTEMPTS,
+        lease_duration=PROCESSING_LEASE,
+    )
+    if media is None:
+        return False
+    try:
+        await process_job(
+            repository, media.id, storage, expected_lease=media.processing_lease_until,
+        )
+    except Exception as error:
+        if isinstance(error, MediaStorageFull) or (
+            isinstance(error, OSError) and error.errno in DISK_FULL
+        ):
+            await repository.defer_processing(
+                media.id, media.processing_lease_until, "media_storage_full",
+            )
+        else:
+            await repository.fail_processing(
+                media.id,
+                max_attempts=MAX_PROCESSING_ATTEMPTS,
+                error=str(error),
+                lease=media.processing_lease_until,
+            )
+            logger.exception("media job %s failed", media.id)
+    return True
+
+
 async def run_worker() -> None:
     """бесконечный цикл обработки закрытой postgresql очереди"""
 
@@ -329,43 +365,19 @@ async def run_worker() -> None:
 
     try:
         await MediaQuota(pool, storage, settings).check_inventory()
+        maintenance = Maintenance(storage.root)
         while True:
-            # lease освобождает задачу, если прошлый worker остановился во время обработки
-            recovered = await repository.recover_expired(max_attempts=MAX_PROCESSING_ATTEMPTS)
-            if recovered:
-                logger.warning("recovered %s expired media job(s)", len(recovered))
-
-            # FOR UPDATE SKIP LOCKED не даст двум worker захватить одну запись
-            media = await repository.claim_next(
-                max_attempts=MAX_PROCESSING_ATTEMPTS,
-                lease_duration=PROCESSING_LEASE,
-            )
-            if media is None:
-                # значение не является источником истины: оно только сокращает задержку пробуждения
-                try:
-                    await redis_client.brpop(QUEUE_KEY, timeout=IDLE_WAIT_SECONDS)
-                except Exception:
-                    await asyncio.sleep(IDLE_WAIT_SECONDS)
-                continue
-            try:
-                await process_job(
-                    repository, media.id, storage, expected_lease=media.processing_lease_until,
-                )
-            except Exception as error:
-                if isinstance(error, MediaStorageFull) or (
-                    isinstance(error, OSError) and error.errno in DISK_FULL
-                ):
-                    await repository.defer_processing(
-                        media.id, media.processing_lease_until, "media_storage_full",
-                    )
+            with maintenance.write() as allowed:
+                if allowed and await _process_next_job(repository, storage):
                     continue
-                await repository.fail_processing(
-                    media.id,
-                    max_attempts=MAX_PROCESSING_ATTEMPTS,
-                    error=str(error),
-                    lease=media.processing_lease_until,
-                )
-                logger.exception("media job %s failed", media.id)
+            if not allowed:
+                await asyncio.sleep(IDLE_WAIT_SECONDS)
+                continue
+            # redis только сокращает задержку пробуждения
+            try:
+                await redis_client.brpop(QUEUE_KEY, timeout=IDLE_WAIT_SECONDS)
+            except Exception:
+                await asyncio.sleep(IDLE_WAIT_SECONDS)
     finally:
         await close_postgres_pool(pool)
         await close_redis_client(redis_client)
