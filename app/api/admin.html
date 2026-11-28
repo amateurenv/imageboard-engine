@@ -164,6 +164,7 @@ const settingsGroups = [
   ['statistics', 'Статистика', {activity_window_hours: ['Окно активности, часы', 1, 168]}],
   ['posting_claims', 'Claims для вложений', {ttl_minutes: ['Время действия, минуты', 1, 120]}],
   ['media', 'Медиаполитика сайта', mediaFields],
+  ['backup', 'Резервное копирование', {time: ['Время сервера (пусто — по конфигурации)', 'time']}],
 ];
 const themes = {
   light: {label: 'Светлая', colors: ['#165baa', '#f5f5f5', '#202020']},
@@ -302,6 +303,8 @@ function field(name, [caption, kind, max], value, emptyLabel = '') {
     } else if (kind === 'color') {
       control.pattern = '#[0-9a-fA-F]{6}';
       control.placeholder = '#RRGGBB или пусто';
+    } else if (kind === 'time') {
+      control.type = 'time';
     } else {
       control.maxLength = max;
     }
@@ -315,6 +318,7 @@ function field(name, [caption, kind, max], value, emptyLabel = '') {
 function readField(control, kind) {
   if (typeof kind === 'number') return control.value === '' ? null : control.valueAsNumber;
   if (kind === 'bool') return control.value === '' ? null : control.value === 'true';
+  if (kind === 'time') return control.value || null;
   return control.value;
 }
 
@@ -641,6 +645,7 @@ settingsForm.onsubmit = action(async () => {
     return false;
   }
   const settings = await request('/admin/settings');
+  if (!changes.some(([group]) => group === 'backup')) delete settings.backup;
   for (const [group, key, value] of changes) settings[group][key] = value;
   for (const [key, value] of changedColors) {
     if (value) settings.appearance.style_vars[key] = value;

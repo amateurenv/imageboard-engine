@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 export LC_ALL=C
 
-: "${MEDIA_STORAGE_ROOT:?}" "${BACKUP_ROOT:?}" "${PGDATABASE:?}" "${RUNTIME_DIRECTORY:?}"
+: "${MEDIA_STORAGE_ROOT:?}" "${BACKUP_ROOT:?}" "${PGDATABASE:?}"
 media_root=$(realpath -e -- "$MEDIA_STORAGE_ROOT")
 backup_root=$(realpath -e -- "$BACKUP_ROOT")
 if ! mountpoint -q -- "$media_root" || ! mountpoint -q -- "$backup_root" ||
@@ -17,8 +17,12 @@ if [[ ! -f "$media_root/.volume-id" || -L "$media_root/.volume-id" ]]; then
     exit 1
 fi
 
-exec 9>"$RUNTIME_DIRECTORY/lock"
-flock -n 9
+# используем общий inode на локальном медиатоме и для ручного запуска
+exec 9<"$media_root/.locks"
+if ! flock -nx 9; then
+    echo 'backup already running'
+    exit 0
+fi
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 destination="$backup_root/imageboard-$stamp"
 pending=$(mktemp -d -- "$backup_root/.imageboard-$stamp.XXXXXXXX")

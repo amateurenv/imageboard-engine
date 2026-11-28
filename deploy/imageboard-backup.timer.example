@@ -1,9 +1,11 @@
 [Unit]
-Description=Back up Imageboard daily
+Description=Check the Imageboard backup schedule
 
 [Timer]
-OnCalendar=*-*-* 03:00:00 UTC
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
 Persistent=true
+Unit=imageboard-backup-schedule.service
 
 [Install]
 WantedBy=timers.target

@@ -9,8 +9,6 @@ Before=shutdown.target
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/imageboard-backup.env
-RuntimeDirectory=imageboard-backup
-RuntimeDirectoryMode=0700
 ExecStart=/bin/bash /srv/imageboard-engine/deploy/backup.sh
 ProtectSystem=strict
 ProtectHome=true

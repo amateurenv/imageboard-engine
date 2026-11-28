@@ -1045,6 +1045,47 @@ async def test_moderator_cannot_create_board_but_can_read_admin_list(
 
 
 @pytest.mark.anyio
+async def test_only_owner_can_change_backup_schedule(http_client: AsyncClient) -> None:
+    endpoint = "/api/v1/admin/settings"
+    pool = app.state.postgres_pool
+    await UsersRepository(pool).create_user("admin", hash_password("admin-password"), "admin")
+    csrf = await login(http_client, "owner", "owner-password")
+    settings = (await http_client.get(endpoint)).json()
+    assert settings["backup"] == {"time": None}
+    override = {**settings, "backup": {"time": "06:40"}}
+    assert (await http_client.put(endpoint, json=override)).status_code == 403
+    for invalid in ("24:00", "5:00", "05:60"):
+        payload = {**settings, "backup": {"time": invalid}}
+        assert (await http_client.put(endpoint, headers=csrf, json=payload)).status_code == 422
+
+    saved = await http_client.put(endpoint, headers=csrf, json=override)
+    assert saved.status_code == 200
+    query = "SELECT value->>'time' FROM site_settings WHERE key = 'backup'"
+    assert await pool.fetchval(query) == "06:40"
+
+    # имитируем другой процесс api и сохранение старым клиентом без группы backup
+    app.state.site_settings.backup.time = None
+    assert (await http_client.get(endpoint)).json()["backup"] == {"time": "06:40"}
+    settings.pop("backup")
+    unchanged = await http_client.put(endpoint, headers=csrf, json=settings)
+    assert unchanged.json()["backup"] == {"time": "06:40"}
+    assert await pool.fetchval(query) == "06:40"
+
+    for role in ("admin", "moderator"):
+        denied_csrf = await login(http_client, role, f"{role}-password")
+        assert (await http_client.get(endpoint)).status_code == 403
+        rejected = await http_client.put(endpoint, headers=denied_csrf, json=override)
+        assert rejected.status_code == 403
+
+    csrf = await login(http_client, "owner", "owner-password")
+    cleared = await http_client.put(
+        endpoint, headers=csrf, json={**settings, "backup": {"time": None}},
+    )
+    assert cleared.json()["backup"] == {"time": None}
+    assert await pool.fetchval(query) is None
+
+
+@pytest.mark.anyio
 async def test_admin_appearance_write_preserves_legacy_settings(http_client: AsyncClient) -> None:
     """изменить безопасные цвета и сохранить ранее записанные поля оформления"""
 

@@ -124,6 +124,13 @@ class PostingClaimSettings(BaseModel):
     ttl_minutes: int = Field(default=30, ge=1, le=120)
 
 
+class BackupSettings(BaseModel):
+    """время ежедневного бэкапа по часовому поясу сервера"""
+
+    model_config = ConfigDict(extra="forbid")
+    time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
 # язык и имя анонима
 class LocalizationSettings(BaseModel):
     """текстовые настройки сайта"""
@@ -212,6 +219,7 @@ class SiteSettings(BaseModel):
     media: MediaSettings = Field(default_factory=MediaSettings)
     statistics: StatisticsSettings = Field(default_factory=StatisticsSettings)
     posting_claims: PostingClaimSettings = Field(default_factory=PostingClaimSettings)
+    backup: BackupSettings = Field(default_factory=BackupSettings)
     localization: LocalizationSettings = Field(default_factory=LocalizationSettings)
     appearance: AppearanceSettings = Field(default_factory=AppearanceSettings)
     site: SiteInfoSettings = Field(default_factory=SiteInfoSettings)

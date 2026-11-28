@@ -5,7 +5,9 @@ from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from app.core.site_settings import SiteSettings, get_default_site_settings
+from asyncpg import Pool
+
+from app.core.site_settings import BackupSettings, SiteSettings, get_default_site_settings
 
 
 # строка с key и value, которую возвращает postgresql
@@ -51,13 +53,21 @@ async def load_site_settings(pool: SiteSettingsLoadPool) -> SiteSettings:
     return SiteSettings.model_validate(settings_data)
 
 
+async def load_backup_settings(pool: Pool) -> BackupSettings:
+    """прочитать переопределение из общей базы для любого процесса api"""
+
+    value = await pool.fetchval("SELECT value FROM site_settings WHERE key = $1", "backup")
+    return BackupSettings.model_validate_json(value) if value is not None else BackupSettings()
+
+
 async def save_site_settings(pool: SiteSettingsSavePool, settings: SiteSettings) -> None:
     """сохранить все группы настроек в postgresql"""
 
-    # все группы либо сохранятся вместе, либо база не изменится
+    # запрос старого клиента без группы backup сохраняет текущее расписание
+    excluded = set() if "backup" in settings.model_fields_set else {"backup"}
     async with pool.acquire() as connection:
         async with connection.transaction():
-            for key, value in settings.model_dump().items():
+            for key, value in settings.model_dump(exclude=excluded).items():
                 await connection.execute(
                     """
                     INSERT INTO site_settings (key, value)

@@ -4,8 +4,14 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.api.dependencies import OwnerUserDependency, StaffServiceDependency, require_csrf
+from app.api.dependencies import (
+    OwnerUserDependency,
+    PostgresPoolDependency,
+    StaffServiceDependency,
+    require_csrf,
+)
 from app.core.site_settings import SiteSettings
+from app.core.site_settings_repository import load_backup_settings
 
 router = APIRouter(
     prefix="/admin/settings",
@@ -45,10 +51,12 @@ def validate_appearance(settings: SiteSettings, current: SiteSettings) -> None:
 async def get_settings(
     request: Request,
     owner_user: OwnerUserDependency,
+    pool: PostgresPoolDependency,
 ) -> SiteSettings:
     """текущие настройки сайта"""
 
-    return request.app.state.site_settings
+    settings: SiteSettings = request.app.state.site_settings
+    return settings.model_copy(update={"backup": await load_backup_settings(pool)})
 
 
 @router.put("", response_model=SiteSettings, dependencies=[Depends(require_csrf)])
@@ -57,11 +65,16 @@ async def update_settings(
     settings: SiteSettings,
     staff_service: StaffServiceDependency,
     owner_user: OwnerUserDependency,
+    pool: PostgresPoolDependency,
 ) -> SiteSettings:
     """сохранить настройки в базу и обновить память приложения"""
 
     validate_appearance(settings, request.app.state.site_settings)
+    backup = settings.backup
+    if "backup" not in settings.model_fields_set:
+        backup = await load_backup_settings(pool)
     await staff_service.save_settings(settings)
+    settings.backup = backup
 
     # в памяти приложения обновляем проверенные настройки
     request.app.state.site_settings = settings
