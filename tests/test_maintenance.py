@@ -84,7 +84,10 @@ def test_backup_schedule_uses_local_clock_and_live_override(tmp_path: Path) -> N
     scripts = {
         "date": 'test -z "${TZ+x}" || exit 1\nprintf "%s\\n" "$NOW"',
         "psql": 'test "${FAIL_SQL:-0}" = 0 || exit 2\nprintf "%s\\n" "$OVERRIDE"',
-        "systemctl": 'printf "%s\\n" "$*" >> "$STATE_DIRECTORY/starts"',
+        "systemctl": (
+            'test "${FAIL_START:-0}" = 0 || exit 1\n'
+            'printf "%s\\n" "$*" >> "$STATE_DIRECTORY/starts"'
+        ),
     }
     for name, script in scripts.items():
         path = tmp_path / name
@@ -117,4 +120,6 @@ def test_backup_schedule_uses_local_clock_and_live_override(tmp_path: Path) -> N
     assert tick("2026-11-30 06:30", FAIL_SQL="1") == 2
     assert tick("2026-11-30 06:30", BACKUP_TIME="24:00") == 1
     assert tick("2026-11-30 06:30", BACKUP_TIME="06:30") == 0
-    assert starts.read_text().splitlines() == ["start --no-block imageboard-backup.service"] * 3
+    assert tick("2026-12-01 05:00", FAIL_START="1") == 1
+    assert tick("2026-12-01 05:01") == 0
+    assert starts.read_text().splitlines() == ["start --no-block imageboard-backup.service"] * 4

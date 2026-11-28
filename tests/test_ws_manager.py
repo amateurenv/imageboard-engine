@@ -142,6 +142,11 @@ def test_websocket_heartbeat_and_command_limits(monkeypatch: pytest.MonkeyPatch)
             assert ws.receive_json() == {"type": "unsubscribed", "scope": "board:b"}
             ws.send_json({"type": "subscribe", "scope": "board:d"})
             assert ws.receive_json() == {"type": "subscribed", "scope": "board:d"}
+            # ждём закрытия сервером до выхода из testclient
+            ws.send_text(" " * (websocket_api.MAX_COMMAND_BYTES + 1))
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 1009
 
         with client.websocket_connect("/ws", headers={"Origin": origin}) as ws:
             for _ in range(websocket_api.MAX_COMMANDS_PER_SECOND):

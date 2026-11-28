@@ -26,4 +26,8 @@ fi
 # отмечаем попытку до запуска, чтобы сбой не блокировал запись каждую минуту
 printf '%s\n' "$today" > "$last_attempt.tmp"
 mv -T -- "$last_attempt.tmp" "$last_attempt"
-systemctl start --no-block imageboard-backup.service
+if ! systemctl start --no-block imageboard-backup.service; then
+    # повторяем проверку, если systemd не принял запуск
+    rm -- "$last_attempt"
+    exit 1
+fi

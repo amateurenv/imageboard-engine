@@ -1,6 +1,7 @@
 """HTTP-проверки image upload без test postgresql и redis"""
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -12,9 +13,17 @@ from app.api.dependencies import (
     get_optional_current_user,
     get_spam_service,
 )
+from app.core.maintenance import Maintenance
 from app.main import app
 from app.repositories.media import MediaRecord
 from app.services.media_queue import MediaProcessingState
+
+
+@pytest.fixture(autouse=True)
+def media_maintenance(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """подготовить блокировку для запросов без asgi lifespan"""
+
+    monkeypatch.setattr(app.state, "maintenance", Maintenance(tmp_path), raising=False)
 
 
 class FakeIpBansRepository:
