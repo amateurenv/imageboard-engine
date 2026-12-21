@@ -82,5 +82,5 @@ async def test_create_thread_creates_opening_post_in_same_transaction() -> None:
     assert result.post.body == "первый пост"
     assert connection.calls == [
         (CREATE_THREAD_SQL, (5, "тест", False)),
-        (CREATE_POST_SQL, (12, "автор", "первый пост", None, None)),
+        (CREATE_POST_SQL, (12, "автор", "первый пост", None, None, None)),
     ]

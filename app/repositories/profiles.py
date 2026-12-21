@@ -5,6 +5,8 @@ from datetime import datetime
 
 from asyncpg import Pool, Record
 
+from app.repositories.users import UsersRepository
+
 GET_PROFILE_SQL = """
 SELECT b.id, b.slug, b.title, b.description, b.rules, b.thread_creation_policy,
        b.reply_policy, b.created_at, b.updated_at, b.owner_user_id
@@ -77,17 +79,18 @@ class ProfilesRepository:
         rules: str,
         thread_creation_policy: str,
         reply_policy: str,
+        actor_id: int,
     ) -> ProfileBoardRecord | None:
         """изменить profile-доску только при совпадении владельца"""
 
-        row = await self._postgres_pool.fetchrow(
-            UPDATE_PROFILE_SQL,
-            handle,
-            owner_user_id,
-            name,
-            description,
-            rules,
-            thread_creation_policy,
-            reply_policy,
-        )
+        async with self._postgres_pool.acquire() as connection:
+            async with connection.transaction():
+                row = await connection.fetchrow(
+                    UPDATE_PROFILE_SQL, handle, owner_user_id, name, description, rules,
+                    thread_creation_policy, reply_policy,
+                )
+                if row is not None:
+                    await UsersRepository(self._postgres_pool).log_moderation_in_transaction(
+                        connection, actor_id, "update_profile", "board", row["id"],
+                    )
         return None if row is None else _to_record(row)

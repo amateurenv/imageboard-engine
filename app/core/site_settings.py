@@ -14,7 +14,7 @@ class ThreadSettings(BaseModel):
     max_subject_length: int = Field(default=200, ge=0, le=1000)
 
     # 0 выключает лимит новых тредов на одной доске за сутки
-    max_threads_per_board_day: int = Field(default=3, ge=0, le=1000)
+    max_threads_per_board_day: int = Field(default=10, ge=0, le=1000)
 
 
 # настройки создания постов
@@ -115,6 +115,15 @@ class StatisticsSettings(BaseModel):
     # это не срок хранения постов: настройка меняет только число active_post_count
     # короткое окно показывает живую активность, не смешивая её с общим числом постов
     activity_window_hours: int = Field(default=24, ge=1, le=168)
+    show_historical: bool = True
+    show_speed: bool = True
+
+
+class PopularSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    limit: int = Field(default=6, ge=1, le=20)
 
 
 class PostingClaimSettings(BaseModel):
@@ -191,6 +200,13 @@ class AppearanceSettings(BaseModel):
 
 
 # настройки названия сайта, описания и правил
+class InformationSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=5000)
+
+
 class SiteInfoSettings(BaseModel):
     """название сайта, описание и правила"""
 
@@ -204,6 +220,22 @@ class SiteInfoSettings(BaseModel):
 
     # правила сайта, показываются в интерфейсе
     rules: str = Field(default="", max_length=5000)
+    information: str = Field(default="", max_length=1000)
+    sections: list[InformationSection] = Field(default_factory=list, max_length=20)
+    telegram_visible: bool = False
+    telegram_text: str = Field(default="", max_length=200)
+    telegram_url: str = Field(default="", max_length=2048)
+
+    @model_validator(mode="after")
+    def validate_telegram(self) -> SiteInfoSettings:
+        import re
+
+        # строгая грамматика исключает нормализацию опасного URL браузером
+        if self.telegram_url and re.fullmatch(
+            r"https://t\.me/[A-Za-z0-9_+\-]+(?:/[A-Za-z0-9_\-]+)*", self.telegram_url
+        ) is None:
+            raise ValueError("invalid telegram URL")
+        return self
 
 
 # все настройки одного сайта
@@ -218,6 +250,7 @@ class SiteSettings(BaseModel):
     identifiers: IdentifierSettings = Field(default_factory=IdentifierSettings)
     media: MediaSettings = Field(default_factory=MediaSettings)
     statistics: StatisticsSettings = Field(default_factory=StatisticsSettings)
+    popular: PopularSettings = Field(default_factory=PopularSettings)
     posting_claims: PostingClaimSettings = Field(default_factory=PostingClaimSettings)
     backup: BackupSettings = Field(default_factory=BackupSettings)
     localization: LocalizationSettings = Field(default_factory=LocalizationSettings)

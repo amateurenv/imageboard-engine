@@ -2,130 +2,218 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Imageboard - управление</title>
+<title>{{l10n:admin.imageboard_upravlenie}}</title>
+<link id="site-favicon" rel="icon" href="data:image/svg+xml;base64,{{builtin_favicon}}">
+<script>/* общая логика темы */</script>
 <style>
-  body { max-width: 880px; margin: 2rem auto; padding: 0 1rem; font: 16px system-ui; }
-  section, details { border: 1px solid #bbb; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
-  h2, h3 { margin-top: 0; }
-  form, .fields { display: grid; gap: .65rem; }
-  .row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end; }
-  label { display: grid; gap: .2rem; }
+  /* общая тема */
+  *, *::before, *::after { box-sizing: border-box; }
+  body { max-width: 70rem; margin: 0 auto; padding: var(--space); background: var(--background); color: var(--text); }
+  a { color: var(--accent); }
+  h1, h2, h3, h4 { line-height: 1.2; overflow-wrap: anywhere; }
+  h1 { font-size: clamp(1.5rem, 4vw, 2rem); margin: 0; }
+  h2 { font-size: 1.125rem; margin: 0 0 .75rem; }
+  h3 { margin-top: 0; }
+  .admin-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
+  .admin-header > div { display: grid; gap: .3rem; }
+  .admin-header label { min-width: 10rem; }
+  section, details { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; margin: 1rem 0; background: var(--surface); }
+  details { background: var(--background); }
+  summary { cursor: pointer; font-weight: 600; }
+  details[open] > summary { margin-bottom: .75rem; }
+  form, .fields { display: grid; gap: .65rem; min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end; min-width: 0; }
+  label { display: grid; gap: .2rem; min-width: 0; }
   .check { display: flex; align-items: center; }
-  input, button, select, textarea { font: inherit; padding: .35rem; max-width: 100%; box-sizing: border-box; }
+  input, button, select, textarea { font: inherit; max-width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); background: var(--surface); }
+  input:not([type='checkbox']), textarea { padding: .45rem; background: var(--background); }
+  button, select { min-height: 2.5rem; padding: .375rem .75rem; font-size: .875rem; }
+  @media (width < 48rem), (pointer: coarse) {
+    button, select, input:not([type='checkbox']), textarea, summary, .check {
+      min-height: 2.75rem;
+    }
+  }
+  button { cursor: pointer; }
+  button:hover, select:hover { background: var(--subtle); }
+  button:disabled, input:disabled, select:disabled { opacity: .6; cursor: not-allowed; }
+  input[type='checkbox'] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
   textarea { width: 100%; resize: vertical; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   [hidden] { display: none !important; }
-  .danger, .error { color: #a00; }
+  .danger, .error { color: var(--error); }
+  #status { color: var(--success); min-height: 1.5rem; overflow-wrap: anywhere; }
+  #status.error { color: var(--error); }
+  #media-warning { color: var(--warning); }
   li { margin: .5rem 0; overflow-wrap: anywhere; }
   li p { white-space: pre-wrap; }
-  #status { min-height: 1.5rem; }
+  table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+  th, td { padding: .5rem; border: 1px solid var(--border); text-align: left; }
   #preview { overflow-wrap: anywhere; }
   #preview strong { border-inline-start: .3rem solid var(--preview-accent); padding-inline-start: .5rem; }
+  /* редактор шапки */
 </style>
 <body>
-<h1>Управление</h1>
-<p id="status" role="status">Проверяем сессию…</p>
+<header class="admin-header">
+  <div><a href="/">{{l10n:admin.na_sayt}}</a><h1>{{l10n:admin.upravlenie}}</h1></div>
+  <label for="admin-theme">{{l10n:admin.tema}}<select id="admin-theme">
+      <option value="default">{{l10n:admin.po_umolchaniyu}}</option>
+      <option value="light">{{l10n:admin.svetlaya}}</option>
+      <option value="dark">{{l10n:admin.tyomnaya}}</option>
+    </select>
+  </label>
+</header>
+<p id="status" role="status">{{l10n:admin.proveryaem_sessiyu}}</p>
 <section id="login-box" hidden>
-  <h2>Вход</h2>
+  <h2>{{l10n:admin.vhod}}</h2>
   <form id="login-form">
-    <label>Логин <input name="login" autocomplete="username" required></label>
-    <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
-    <div><button>Войти</button></div>
+    <label>{{l10n:common.login}}<input name="login" autocomplete="username" required></label>
+    <label>{{l10n:admin.parol}}<input name="password" type="password" autocomplete="current-password" required></label>
+    <div><button>{{l10n:common.sign_in}}</button></div>
   </form>
 </section>
 <section id="nonstaff-box" hidden>
-  <button id="nonstaff-logout" type="button">Выйти из текущей учётной записи</button>
+  <button id="nonstaff-logout" type="button">{{l10n:admin.vyyti_iz_tekuschey_uchyotnoy_zapisi}}</button>
 </section>
 <main id="panel" hidden>
-  <p class="row"><strong id="user"></strong><button id="logout" type="button">Выйти</button></p>
+  <p class="row"><strong id="user"></strong><button id="logout" type="button">{{l10n:common.sign_out}}</button></p>
+  <section id="reports-section">
+    <h2>{{l10n:admin.reports_title}}</h2>
+    <form id="reports-filters">
+      <div class="row">
+        <label>{{l10n:admin.reports_status}}<select name="status">
+          <option value="open">{{l10n:admin.reports_open}}</option>
+          <option value="dismissed">{{l10n:admin.reports_dismissed}}</option>
+          <option value="closed">{{l10n:admin.reports_closed}}</option>
+        </select></label>
+        <label>{{l10n:admin.reports_board_id}}<input name="board_id" type="number" min="1" step="1"></label>
+        <label>{{l10n:admin.reports_target}}<select name="target_type">
+          <option value="">{{l10n:admin.reports_all}}</option>
+          <option value="thread">{{l10n:admin.reports_thread}}</option>
+          <option value="post">{{l10n:admin.reports_post}}</option>
+          <option value="banner">{{l10n:admin.reports_banner}}</option>
+        </select></label>
+        <label>{{l10n:admin.prichina}}<select name="reason">
+          <option value="">{{l10n:admin.reports_all}}</option>
+          <option value="spam">{{l10n:admin.reports_reason_spam}}</option>
+          <option value="threats">{{l10n:admin.reports_reason_threats}}</option>
+          <option value="personal_data">{{l10n:admin.reports_reason_personal_data}}</option>
+          <option value="board_rules">{{l10n:admin.reports_reason_board_rules}}</option>
+          <option value="other">{{l10n:admin.reports_reason_other}}</option>
+        </select></label>
+        <button type="submit">{{l10n:admin.reports_load}}</button>
+      </div>
+    </form>
+    <ul id="reports-list"></ul>
+    <button id="reports-more" type="button" hidden>{{l10n:admin.reports_more}}</button>
+  </section>
   <section>
-    <h2>Доски</h2>
+    <h2>{{l10n:admin.doski}}</h2>
+    <div id="categories-section" hidden>
+      <h3>{{l10n:admin.kategorii}}</h3>
+      <label>{{l10n:admin.kategoriya}}<select id="category-select"></select></label>
+      <button id="new-category" type="button">{{l10n:admin.novaya_kategoriya}}</button>
+      <form id="category-form">
+        <label>{{l10n:admin.nazvanie}}<input name="title" required maxlength="1000"></label>
+        <label>{{l10n:admin.pozitsiya}}<input name="position" type="number" min="-2147483648" max="2147483647" required></label>
+        <button>{{l10n:admin.sohranit_kategoriyu}}</button>
+        <button id="delete-category" type="button" class="danger">{{l10n:admin.udalit_kategoriyu}}</button>
+      </form>
+      <form id="category-assignment">
+        <label>{{l10n:admin.kategoriya_vybrannoy_doski}}<select name="category_id"></select></label>
+        <button>{{l10n:admin.naznachit_kategoriyu}}</button>
+      </form>
+    </div>
     <div class="row">
-      <label>Доска <select id="board-select"></select></label>
-      <button id="load-boards" type="button">Обновить список</button>
-      <button id="new-board" type="button" hidden>Новая доска</button>
+      <label>{{l10n:admin.doska}}<select id="board-select"></select></label>
+      <button id="load-boards" type="button">{{l10n:admin.obnovit_spisok}}</button>
+      <button id="new-board" type="button" hidden>{{l10n:admin.novaya_doska}}</button>
     </div>
     <p id="board-info"></p>
+    <div id="board-statistics"></div>
+    <div id="board-banner-editor"></div>
     <form id="board-form" hidden>
       <div class="row">
         <label>Slug <input name="slug" required pattern="[a-z0-9][a-z0-9_\-]*" maxlength="63"></label>
-        <label>Название <input name="title" required maxlength="1000"></label>
-        <label>Позиция <input name="position" type="number" required></label>
+        <label>{{l10n:admin.nazvanie}}<input name="title" required maxlength="1000"></label>
+        <label>{{l10n:admin.pozitsiya}}<input name="position" type="number" required></label>
       </div>
-      <label>Описание <textarea name="description" rows="2" maxlength="10000"></textarea></label>
+      <label>{{l10n:admin.opisanie}}<textarea name="description" rows="2" maxlength="10000"></textarea></label>
       <div class="row">
-        <label class="check"><input name="is_active" type="checkbox"> Активна</label>
+        <label class="check"><input name="is_active" type="checkbox">{{l10n:admin.aktivna}}</label>
         <label class="check"><input name="is_nsfw" type="checkbox"> 18+</label>
       </div>
       <details>
-        <summary>Медиаполитика доски</summary>
-        <p>Пустые значения наследуют настройки сайта. Жёсткие ограничения форматов действуют всегда.</p>
+        <summary>{{l10n:admin.mediapolitika_doski}}</summary>
+        <p>{{l10n:admin.pustye_znacheniya_nasleduyut_nastroyki_sayta_zhyostkie_ogranicheniya_f}}</p>
         <div class="fields" id="board-media"></div>
         <p id="media-warning"></p>
-        <button id="reset-media" type="button">Наследовать все параметры</button>
+        <button id="reset-media" type="button">{{l10n:admin.nasledovat_vse_parametry}}</button>
       </details>
       <div class="row">
-        <button id="save-board">Создать доску</button>
-        <button id="delete-board" type="button" class="danger" hidden>Удалить доску</button>
+        <button id="save-board">{{l10n:admin.sozdat_dosku}}</button>
+        <button id="delete-board" type="button" class="danger" hidden>{{l10n:admin.udalit_dosku}}</button>
       </div>
     </form>
   </section>
   <section>
-    <h2>Модерация</h2>
-    <button id="load-threads" type="button">Загрузить треды выбранной доски</button>
+    <h2>{{l10n:admin.moderatsiya}}</h2>
+    <button id="load-threads" type="button">{{l10n:admin.zagruzit_tredy_vybrannoy_doski}}</button>
     <ul id="thread-list"></ul>
-    <button id="more-threads" type="button" hidden>Ещё треды</button>
+    <button id="more-threads" type="button" hidden>{{l10n:admin.eschyo_tredy}}</button>
     <details>
-      <summary>Действие по внутреннему ID</summary>
-      <p>Используйте известный внутренний ID из API. Публичный список показывает доступный контент.</p>
+      <summary>{{l10n:admin.deystvie_po_vnutrennemu_id}}</summary>
+      <p>{{l10n:admin.ispolzuyte_izvestnyy_vnutrenniy_id_iz_api_publichnyy_spisok_pokazyvaet}}</p>
       <form id="lookup-thread">
-        <label>ID треда <input name="id" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
-        <div><button>Открыть тред</button> <button id="edit-by-id" type="button">Модерировать по ID</button></div>
+        <label>{{l10n:admin.id_treda}}<input name="id" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
+        <div><button>{{l10n:common.open_thread}}</button> <button id="edit-by-id" type="button">{{l10n:admin.moderirovat_po_id}}</button></div>
       </form>
       <form id="delete-by-id">
-        <label>ID ответа <input name="id" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
-        <div><button class="danger">Удалить ответ</button></div>
+        <label>{{l10n:admin.id_otveta}}<input name="id" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
+        <div><button class="danger">{{l10n:admin.udalit_otvet}}</button></div>
       </form>
     </details>
     <section id="thread-box" hidden>
       <h3 id="thread-title"></h3>
       <form id="thread-form">
-        <label>Заголовок <input name="subject" maxlength="1000"></label>
+        <label>{{l10n:admin.zagolovok}}<input name="subject" maxlength="1000"></label>
         <div class="row" id="thread-flags"></div>
         <div class="row">
-          <button>Сохранить тред</button>
-          <button id="delete-thread" type="button" class="danger">Удалить тред</button>
+          <button>{{l10n:admin.sohranit_tred}}</button>
+          <button id="delete-thread" type="button" class="danger">{{l10n:admin.udalit_tred}}</button>
         </div>
       </form>
       <div id="thread-posts" hidden>
-        <h4>Первый пост</h4>
+        <h4>{{l10n:admin.pervyy_post}}</h4>
         <ul id="op"></ul>
-        <h4>Ответы</h4>
-        <button id="more-replies" type="button" hidden>Загрузить более ранние ответы</button>
+        <h4>{{l10n:admin.otvety}}</h4>
+        <button id="more-replies" type="button" hidden>{{l10n:admin.zagruzit_bolee_rannie_otvety}}</button>
         <ul id="replies"></ul>
       </div>
     </section>
   </section>
   <section>
-    <h2>IP-баны</h2>
-    <button id="load-bans" type="button">Загрузить список</button>
+    <h2>{{l10n:admin.ip_bany}}</h2>
+    <button id="load-bans" type="button">{{l10n:admin.zagruzit_spisok}}</button>
     <ul id="bans"></ul>
     <form id="ban-form">
       <div class="row">
-        <label>IPv4 или IPv6 <input name="ip" required></label>
-        <label>Причина <input name="reason" maxlength="500"></label>
-        <button>Добавить бан</button>
+        <label>{{l10n:admin.ipv4_ili_ipv6}}<input name="ip" required></label>
+        <label>{{l10n:admin.prichina}}<input name="reason" maxlength="500"></label>
+        <button>{{l10n:admin.dobavit_ban}}</button>
       </div>
     </form>
   </section>
   <section id="settings-section" hidden>
-    <h2>Настройки сайта</h2>
-    <button id="load-settings" type="button">Загрузить настройки</button>
+    <h2>{{l10n:admin.nastroyki_sayta}}</h2>
+    <div id="branding-controls"></div>
+    <button id="load-settings" type="button">{{l10n:admin.zagruzit_nastroyki}}</button>
     <form id="settings-form" hidden>
       <div id="settings-fields"></div>
-      <div><button>Сохранить настройки</button></div>
+      <div><button>{{l10n:admin.sohranit_nastroyki}}</button></div>
     </form>
   </section>
 </main>
+<script>/* логика редактора шапки */</script>
 <script>
 const get = id => document.getElementById(id);
 const panel = get('panel');
@@ -135,74 +223,116 @@ const threadForm = get('thread-form');
 const settingsForm = get('settings-form');
 const statusLine = get('status');
 const boardSelect = get('board-select');
-const flags = {is_sticky: 'Закрепление', is_locked: 'Блокировка', is_archived: 'Архивация'};
+const themeSelect = get('admin-theme');
+themeSelect.value = ImageboardTheme.getChoice();
+ImageboardTheme.subscribe(value => { themeSelect.value = value; });
+themeSelect.addEventListener('change', () => ImageboardTheme.choose(themeSelect.value));
+const favicon = get('site-favicon');
+const builtinFavicon = favicon.getAttribute('href');
+function updateFavicon(settings) {
+  const url = settings.favicon_url;
+  favicon.href = typeof url === 'string' && /^\/api\/v1\/site\/branding\/[a-f0-9]{32}\.png$/.test(url)
+    ? url : builtinFavicon;
+}
+async function loadPublicAppearance() {
+  try {
+    const response = await fetch('/api/v1/site/settings', {credentials: 'same-origin', cache: 'no-store'});
+    if (!response.ok) throw new Error('appearance unavailable');
+    const settings = await response.json();
+    ImageboardTheme.setAppearance(settings.appearance);
+    updateFavicon(settings);
+  }
+  catch { ImageboardTheme.setAppearance(); }
+}
+const flags = {is_sticky: uiText("admin.zakreplenie"), is_locked: uiText("admin.blokirovka"), is_archived: uiText("admin.arhivatsiya")};
 const mediaFields = {
-  max_attachments_per_post: ['Вложений на пост', 1, 20],
-  max_attachment_size_mib: ['Размер вложения, МиБ', 1, 100],
-  max_total_size_mib: ['Суммарный размер, МиБ', 1, 500],
-  uploads_enabled: ['Загрузки', 'bool'],
-  allow_anonymous_uploads: ['Анонимные загрузки', 'bool'],
+  max_attachments_per_post: [uiText("admin.vlozheniy_na_post"), 1, 20],
+  max_attachment_size_mib: [uiText("admin.razmer_vlozheniya_mib"), 1, 100],
+  max_total_size_mib: [uiText("admin.summarnyy_razmer_mib"), 1, 500],
+  uploads_enabled: [uiText("admin.zagruzki"), 'bool'],
+  allow_anonymous_uploads: [uiText("admin.anonimnye_zagruzki"), 'bool'],
 };
 const settingsGroups = [
-  ['site', 'Сайт', {title: ['Название', 'text', 200], description: ['Описание', 'area', 1000], rules: ['Правила', 'area', 5000]}],
-  ['localization', 'Локализация', {default_locale: ['Локаль', 'text', 5], anonymous_name: ['Имя анонима', 'text', 500]}],
-  ['thread', 'Треды', {
-    max_subject_length: ['Длина заголовка', 0, 1000],
-    max_threads_per_board_day: ['Тредов на доску в сутки', 0, 1000],
+  ['popular', uiText("admin.populyarnoe"), {enabled: [uiText("admin.pokazyvat_blok"), 'bool'], limit: [uiText("admin.kolichestvo_tredov"), 1, 20]}],
+  ['site', uiText("admin.sayt"), {title: [uiText("admin.nazvanie"), 'text', 200], description: [uiText("admin.opisanie"), 'area', 1000], rules: [uiText("admin.pravila"), 'area', 5000],
+    information: [uiText("admin.kratkaya_informatsiya"), 'area', 1000], telegram_visible: [uiText("admin.knopka_telegram"), 'bool'],
+    telegram_text: [uiText("admin.tekst_knopki_telegram"), 'text', 200], telegram_url: [uiText("admin.ssylka_https_t_me"), 'text', 2048]}],
+  ['localization', uiText("admin.lokalizatsiya"), {default_locale: [uiText("admin.lokal"), 'text', 5], anonymous_name: [uiText("admin.imya_anonima"), 'text', 500]}],
+  ['thread', uiText("admin.tredy"), {
+    max_subject_length: [uiText("admin.dlina_zagolovka"), 0, 1000],
+    max_threads_per_board_day: [uiText("admin.popytok_sozdaniya_treda_na_ip_i_dosku_za_24_chasa"), 0, 1000],
   }],
-  ['post', 'Посты', {
-    max_post_length: ['Длина поста', 1, 100000],
-    max_author_name_length: ['Длина имени автора', 0, 500],
-    max_posts_per_thread_hour: ['Ответов в тред в час', 0, 10000],
+  ['post', uiText("admin.posty"), {
+    max_post_length: [uiText("admin.dlina_posta"), 1, 100000],
+    max_author_name_length: [uiText("admin.dlina_imeni_avtora"), 0, 500],
+    max_posts_per_thread_hour: [uiText("admin.otvetov_v_tred_v_chas"), 0, 10000],
   }],
-  ['identifiers', 'Идентификаторы', {
-    board_slug_min_length: ['Минимальная длина slug', 1, 63],
-    board_slug_max_length: ['Максимальная длина slug', 1, 63],
-    profile_handle_min_length: ['Минимальная длина handle', 1, 63],
-    profile_handle_max_length: ['Максимальная длина handle', 1, 63],
+  ['identifiers', uiText("admin.identifikatory"), {
+    board_slug_min_length: [uiText("admin.minimalnaya_dlina_slug"), 1, 63],
+    board_slug_max_length: [uiText("admin.maksimalnaya_dlina_slug"), 1, 63],
+    profile_handle_min_length: [uiText("admin.minimalnaya_dlina_handle"), 1, 63],
+    profile_handle_max_length: [uiText("admin.maksimalnaya_dlina_handle"), 1, 63],
   }],
-  ['statistics', 'Статистика', {activity_window_hours: ['Окно активности, часы', 1, 168]}],
-  ['posting_claims', 'Claims для вложений', {ttl_minutes: ['Время действия, минуты', 1, 120]}],
-  ['media', 'Медиаполитика сайта', mediaFields],
-  ['backup', 'Резервное копирование', {time: ['Время сервера (пусто — по конфигурации)', 'time']}],
+  ['statistics', uiText("admin.statistika"), {activity_window_hours: [uiText("admin.okno_aktivnosti_chasy"), 'period'],
+    show_historical: [uiText("admin.istoricheskoe_chislo_postov"), 'bool'], show_speed: [uiText("admin.skorost"), 'bool']}],
+  ['posting_claims', uiText("admin.claims_dlya_vlozheniy"), {ttl_minutes: [uiText("admin.vremya_deystviya_minuty"), 1, 120]}],
+  ['media', uiText("admin.mediapolitika_sayta"), mediaFields],
+  ['backup', uiText("admin.rezervnoe_kopirovanie"), {time: [uiText("admin.vremya_servera_pusto_po_konfiguratsii"), 'time']}],
 ];
 const themes = {
-  light: {label: 'Светлая', colors: ['#165baa', '#f5f5f5', '#202020']},
-  dark: {label: 'Тёмная', colors: ['#85b8ff', '#222222', '#f2f2f2']},
+  light: {label: uiText("admin.svetlaya"), colors: ['#165baa', '#f5f5f5', '#202020']},
+  dark: {label: uiText("admin.tyomnaya"), colors: ['#85b8ff', '#222222', '#f2f2f2']},
 };
 const colors = {
-  '--accent-color': 'Акцент',
-  '--surface-color': 'Фон',
-  '--text-color': 'Текст',
+  '--accent-color': uiText("admin.aktsent"),
+  '--surface-color': uiText("admin.fon"),
+  '--text-color': uiText("admin.tekst"),
 };
 let boards = [];
+let categories = [];
+let isOwner = false;
 let editingBoard = '';
 let threadCursor = null;
 let replyCursor = null;
 let activeThread = '';
 let canEditBoards = false;
 let busy = false;
+let closeBannerEditor;
 
 const errors = {
-  'invalid login or password': 'Неверный логин или пароль.',
-  'opening post must be removed with its thread': 'Первый пост удаляется вместе с тредом.',
-  'ip is already banned': 'Этот IP уже заблокирован.',
-  'csrf validation failed': 'Сессия формы устарела. Обновите страницу.',
-  invalid_appearance_theme: 'Выберите встроенную тему.',
-  invalid_appearance_color: 'Используйте цвет в формате #RRGGBB.',
-  appearance_paths_read_only: 'Пути оформления доступны только для чтения.',
+  'invalid login or password': uiText("admin.nevernyy_login_ili_parol"),
+  'opening post must be removed with its thread': uiText("admin.pervyy_post_udalyaetsya_vmeste_s_tredom"),
+  'ip is already banned': uiText("admin.etot_ip_uzhe_zablokirovan"),
+  'csrf validation failed': uiText("admin.sessiya_formy_ustarela_obnovite_stranitsu"),
+  invalid_appearance_theme: uiText("admin.vyberite_vstroennuyu_temu"),
+  invalid_appearance_color: uiText("admin.ispolzuyte_tsvet_v_formate_rrggbb"),
+  appearance_paths_read_only: uiText("admin.puti_oformleniya_dostupny_tolko_dlya_chteniya"),
 };
 const statusErrors = {
-  401: 'Войдите снова.',
-  403: 'Недостаточно прав для этого действия.',
-  404: 'Объект отсутствует или недоступен.',
-  409: 'Действие конфликтует с текущим состоянием.',
-  422: 'Проверьте значения в форме.',
-  429: 'Слишком много запросов. Попробуйте позже.',
+  401: uiText("admin.voydite_snova"),
+  403: uiText("admin.nedostatochno_prav_dlya_etogo_deystviya"),
+  404: uiText("admin.obekt_otsutstvuet_ili_nedostupen"),
+  409: uiText("admin.deystvie_konfliktuet_s_tekuschim_sostoyaniem"),
+  422: uiText("admin.proverte_znacheniya_v_forme"),
+  429: uiText("admin.slishkom_mnogo_zaprosov_poprobuyte_pozzhe"),
 };
 
+const localizedProperties = new WeakMap();
+function setLocalized(node, property, value) {
+  const bindings = localizedProperties.get(node) || new Map();
+  bindings.get(property)?.();
+  node[property] = value;
+  if (value?.localeKey) {
+    const stop = ImageboardLocale.subscribe(() => {
+      if (!node.isConnected) { stop(); return; }
+      node[property] = ImageboardLocale.text(value.localeKey, value.localeParams);
+    });
+    bindings.set(property, stop);
+  } else bindings.delete(property);
+  localizedProperties.set(node, bindings);
+}
 function show(message, error = false) {
-  statusLine.textContent = message;
+  setLocalized(statusLine, "textContent", message);
   statusLine.classList.toggle('error', error);
 }
 
@@ -212,14 +342,14 @@ async function request(path, method = 'GET', data) {
     const token = document.cookie.split('; ').find(item => item.startsWith('csrf_token='));
     headers.set('X-CSRF-Token', token?.slice('csrf_token='.length) || '');
   }
-  if (data !== undefined) headers.set('Content-Type', 'application/json');
+  if (data !== undefined) headers.set('Content-Type', data instanceof Blob ? 'application/octet-stream' : 'application/json');
   let response;
   try {
     response = await fetch('/api/v1' + path, {
-      method, headers, credentials: 'same-origin', body: JSON.stringify(data),
+      method, headers, credentials: 'same-origin', body: data instanceof Blob ? data : JSON.stringify(data),
     });
   } catch {
-    throw new Error('Не удалось связаться с сервером.');
+    throw new Error(uiText("admin.ne_udalos_svyazatsya_s_serverom"));
   }
   if (response.ok) return response.status === 204 ? null : response.json();
   const {detail} = await response.json().catch(() => ({}));
@@ -231,12 +361,15 @@ async function request(path, method = 'GET', data) {
     login.hidden = false;
   }
   const detailMessage = typeof detail === 'string' ? detail : detail?.message;
-  const knownError = Object.hasOwn(errors, detailMessage) ? errors[detailMessage] : '';
-  const summary = knownError || statusErrors[response.status] || `Ошибка сервера (${response.status}).`;
+  const errorCode = typeof detail?.code === 'string' ? detail.code : detailMessage;
+  const knownError = Object.hasOwn(errors, errorCode) ? errors[errorCode] : '';
+  const summary = knownError || statusErrors[response.status] || uiText("admin.oshibka_servera_value1", {value1: (response.status)});
   const description = Array.isArray(detail)
     ? detail.map(issue => `${issue.loc.slice(1).join('.')} — ${issue.msg}`).join(' ')
     : detailMessage;
-  throw new Error([summary, !knownError && response.status !== 401 ? description : ''].filter(Boolean).join(' '));
+  const failure = new Error([summary, !knownError && response.status !== 401 ? description : ''].filter(Boolean).join(' '));
+  failure.status = response.status;
+  throw failure;
 }
 
 function action(task, message) {
@@ -264,7 +397,7 @@ async function refreshAfterWrite(refresh) {
     await refresh();
     return true;
   } catch (error) {
-    show(`Изменение применено. Обновите список. ${error.message}`, true);
+    show(uiText("admin.izmenenie_primeneno_obnovite_spisok_value1", {value1: (error.message)}), true);
     return false;
   }
 }
@@ -272,6 +405,11 @@ async function refreshAfterWrite(refresh) {
 function element(tag, text = '') {
   const node = document.createElement(tag);
   node.textContent = text;
+  if (text?.localeKey) {
+    const textNode = node.firstChild;
+    const update = () => { textNode.nodeValue = ImageboardLocale.text(text.localeKey, text.localeParams); };
+    const stop = ImageboardLocale.subscribe(() => { if (node.isConnected) update(); else stop(); });
+  }
   return node;
 }
 
@@ -281,13 +419,187 @@ function option(value, text) {
   return item;
 }
 
+let reportCursor = null;
+let reportFilters = null;
+let reportMediaUrls = [];
+let reportMediaGeneration = 0;
+const reportReasonLabels = {
+  spam: uiText('admin.reports_reason_spam'), threats: uiText('admin.reports_reason_threats'),
+  personal_data: uiText('admin.reports_reason_personal_data'),
+  board_rules: uiText('admin.reports_reason_board_rules'), other: uiText('admin.reports_reason_other'),
+};
+const reportActionLabels = {
+  dismiss: uiText('admin.reports_action_dismiss'), close: uiText('admin.reports_action_close'),
+  hide: uiText('admin.reports_action_hide'), restore: uiText('admin.reports_action_restore'),
+  delete: uiText('admin.reports_action_delete'), lock: uiText('admin.reports_action_lock'),
+  expired: uiText('admin.reports_action_expired'),
+};
+const reportStatusLabels = {
+  open: uiText('admin.reports_open'), dismissed: uiText('admin.reports_dismissed'),
+  closed: uiText('admin.reports_closed'),
+};
+
+function clearReportMedia() {
+  reportMediaGeneration++;
+  for (const url of reportMediaUrls) URL.revokeObjectURL(url);
+  reportMediaUrls = [];
+}
+
+async function showReportMedia(report, container, button) {
+  const generation = reportMediaGeneration;
+  button.disabled = true;
+  try {
+    for (const key of report.content.media_keys) {
+      if (!/^[A-Za-z0-9_-]{32,128}$/.test(key)) continue;
+      let response;
+      for (const kind of ['display', 'content', 'preview']) {
+        response = await fetch(`/api/v1/admin/reports/${report.id}/media/${key}/${kind}`, {
+          credentials: 'same-origin', cache: 'no-store',
+        });
+        if (response.ok || response.status === 401 || response.status === 403) break;
+      }
+      if (!container.isConnected || generation !== reportMediaGeneration) return;
+      if (!response?.ok) {
+        container.append(element('p', uiText('admin.reports_media_unavailable')));
+        continue;
+      }
+      const blob = await response.blob();
+      if (!container.isConnected || generation !== reportMediaGeneration) return;
+      const url = URL.createObjectURL(blob);
+      reportMediaUrls.push(url);
+      const type = blob.type.split(';')[0];
+      let media;
+      if (type === 'image/webp') {
+        media = document.createElement('img');
+        media.alt = uiText('admin.reports_attachment');
+        media.style.maxWidth = 'min(100%, 28rem)';
+      } else if (['video/mp4', 'video/webm', 'audio/mp4', 'audio/ogg'].includes(type)) {
+        media = document.createElement(type.startsWith('video/') ? 'video' : 'audio');
+        media.controls = true;
+        media.setAttribute('aria-label', uiText('admin.reports_attachment'));
+        media.style.maxWidth = '100%';
+      } else {
+        media = element('a', uiText('admin.reports_download'));
+        media.href = url;
+        media.download = 'attachment';
+        container.append(media);
+        continue;
+      }
+      media.src = url;
+      container.append(media);
+    }
+  } catch {
+    container.append(element('p', uiText('admin.reports_media_unavailable')));
+  }
+}
+
+function reportRow(report) {
+  const item = element('li');
+  const info = element('p', `${report.target_type === 'banner' ? uiText('admin.reports_banner') : report.target_type === 'thread' ? uiText('admin.reports_thread') : uiText('admin.reports_post')} №${report.target_id} · ${report.board_slug ? '/' + report.board_slug + '/' : uiText('admin.reports_deleted_board')} · ID ${report.board_id}`);
+  item.append(info);
+  item.append(element('p', `${uiText('admin.prichina')}: ${reportReasonLabels[report.reason] ?? ''}`));
+  if (report.comment) item.append(element('p', report.comment));
+  item.append(element('p', new Date(report.created_at).toLocaleString()));
+  const state = report.target_state;
+  if (report.target_type === 'banner') {
+    item.append(element('p', state.exists ? uiText('admin.reports_banner_available') : state.banner_version ? uiText('admin.reports_banner_replaced') : uiText('admin.reports_banner_deleted')));
+    if (report.content?.banner_url && /^\/api\/v1\/board-banners\/[a-z0-9_-]+\/[a-f0-9]{32}\.jpg$/.test(report.content.banner_url)) {
+      const image = document.createElement('img'); image.src = report.content.banner_url;
+      image.alt = uiText('admin.reports_banner'); image.style.maxWidth = '100%'; item.append(image);
+    }
+  } else if (!state.exists) item.append(element('p', uiText('admin.reports_target_deleted')));
+  else {
+    item.append(element('p', state.hidden || state.thread_hidden ? uiText('admin.reports_hidden') : uiText('admin.reports_visible')));
+    if (state.locked) item.append(element('p', uiText('admin.reports_locked')));
+    if (!state.board_active) item.append(element('p', uiText('admin.reports_board_inactive')));
+    if (report.content?.subject) item.append(element('p', report.content.subject));
+    if (report.content?.body) item.append(element('p', report.content.body));
+    if (report.content?.media_keys?.length) {
+      const attachments = element('div');
+      const button = element('button', uiText('admin.reports_show_media'));
+      button.type = 'button';
+      button.onclick = () => showReportMedia(report, attachments, button);
+      item.append(button, attachments);
+    }
+  }
+  if (report.status !== 'open') {
+    item.append(element('p', `${uiText('admin.reports_status')}: ${reportStatusLabels[report.status] ?? ''}`));
+    if (report.resolution) item.append(element('p', `${uiText('admin.reports_result')}: ${reportActionLabels[report.resolution] ?? ''}`));
+    return item;
+  }
+  const form = element('form');
+  const actionLabel = element('label', uiText('admin.reports_decision'));
+  const select = element('select');
+  select.name = 'action';
+  const actions = ['dismiss', 'close'];
+  if (state.exists && report.target_type === 'banner' && state.board_active) actions.push('delete');
+  else if (state.exists && report.target_type !== 'banner') {
+    actions.push(state.hidden ? 'restore' : 'hide', 'delete');
+    if (!state.locked) actions.push('lock');
+  }
+  select.append(...actions.map(value => option(value, reportActionLabels[value])));
+  actionLabel.append(select);
+  const reasonLabel = element('label', uiText('admin.reports_decision_reason'));
+  const reason = document.createElement('textarea');
+  reason.name = 'reason'; reason.required = true; reason.maxLength = 500; reason.rows = 2;
+  reasonLabel.append(reason);
+  const submit = element('button', uiText('admin.reports_apply'));
+  form.append(actionLabel, reasonLabel, submit);
+  form.onsubmit = action(async () => {
+    if (!reason.value.trim()) { reason.setCustomValidity(uiText('admin.reports_reason_required')); reason.reportValidity(); return false; }
+    reason.setCustomValidity('');
+    if (select.value === 'delete' && !confirm(uiText('admin.reports_confirm_delete'))) return false;
+    try {
+      await request(`/admin/reports/${report.id}/decision`, 'POST', {
+        action: select.value, reason: reason.value.trim(), expected: state,
+      });
+      await loadReports();
+      show(uiText('admin.reports_saved'));
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      await loadReports();
+      show(uiText('admin.reports_conflict'), true);
+    }
+  });
+  reason.oninput = () => reason.setCustomValidity('');
+  item.append(form);
+  return item;
+}
+
+async function loadReports(cursor = null) {
+  if (!cursor) {
+    reportFilters = Object.fromEntries(new FormData(get('reports-filters')));
+    clearReportMedia();
+  }
+  const params = new URLSearchParams(Object.entries(reportFilters).filter(([, value]) => value));
+  if (cursor) params.set('cursor', cursor);
+  const page = await request('/admin/reports?' + params);
+  const list = get('reports-list');
+  if (!cursor) list.replaceChildren();
+  list.append(...page.items.map(reportRow));
+  reportCursor = page.next_cursor;
+  get('reports-more').hidden = !reportCursor;
+  if (!list.children.length) list.append(element('li', uiText('admin.reports_empty')));
+}
+
+get('reports-filters').onsubmit = action(() => loadReports());
+get('reports-more').onclick = action(() => loadReports(reportCursor));
+
 function field(name, [caption, kind, max], value, emptyLabel = '') {
   const label = element('label', caption);
   let control;
-  if (kind === 'bool') {
+  if (kind === 'period') {
     control = element('select');
     if (emptyLabel) control.append(option('', emptyLabel));
-    control.append(option('true', 'Включено'), option('false', 'Выключено'));
+    const periods = [1, 24, 168];
+    if (value != null && !periods.includes(Number(value))) periods.push(Number(value));
+    control.append(...periods.map(hours => option(String(hours), uiText(
+      [1,24,168].includes(hours) ? 'admin.activity_period' : 'admin.saved_activity_period', {hours}
+    ))));
+  } else if (kind === 'bool') {
+    control = element('select');
+    if (emptyLabel) control.append(option('', emptyLabel));
+    control.append(option('true', uiText("admin.vklyucheno")), option('false', uiText("admin.vyklyucheno")));
   } else if (kind === 'area') {
     control = element('textarea');
     control.rows = 3;
@@ -299,10 +611,10 @@ function field(name, [caption, kind, max], value, emptyLabel = '') {
       control.min = kind;
       control.max = max;
       control.required = !emptyLabel;
-      control.placeholder = emptyLabel;
+      setLocalized(control, "placeholder", emptyLabel);
     } else if (kind === 'color') {
       control.pattern = '#[0-9a-fA-F]{6}';
-      control.placeholder = '#RRGGBB или пусто';
+      setLocalized(control, "placeholder", uiText("admin.rrggbb_ili_pusto"));
     } else if (kind === 'time') {
       control.type = 'time';
     } else {
@@ -316,6 +628,7 @@ function field(name, [caption, kind, max], value, emptyLabel = '') {
 }
 
 function readField(control, kind) {
+  if (kind === 'period') return control.value === '' ? null : Number(control.value);
   if (typeof kind === 'number') return control.value === '' ? null : control.valueAsNumber;
   if (kind === 'bool') return control.value === '' ? null : control.value === 'true';
   if (kind === 'time') return control.value || null;
@@ -331,13 +644,39 @@ function clearModeration() {
 }
 
 function selectBoard() {
+  void drawBoardStatistics().catch(error => show(error.message, true));
   const board = boards.find(item => item.slug === boardSelect.value);
+  closeBannerEditor?.(); closeBannerEditor = undefined;
+  if (board?.is_active && (board.board_type === 'profile' || canEditBoards)) {
+    closeBannerEditor = ImageboardBannerEditor(get('board-banner-editor'), {
+      slug: board.slug, request, removalOnly: board.board_type === 'profile',
+    });
+  }
   clearModeration();
   get('load-threads').disabled = !board?.is_active;
-  get('board-info').textContent = board
-    ? `${board.title}${board.is_active ? '' : ' · неактивна'}${board.is_nsfw ? ' · 18+' : ''}`
-    : 'Доски отсутствуют.';
+  setLocalized(get('board-info'), "textContent", board
+    ? uiText("admin.board_summary", {value1: (board.title),value2: (board.is_active ? '' : uiText("admin.neaktivna")),value3: (board.is_nsfw ? ' · 18+' : '')})
+    : uiText("admin.doski_otsutstvuyut"));
   if (canEditBoards) openBoard(board);
+  const assignment = get('category-assignment');
+  assignment.hidden = !isOwner || !board || board.board_type !== 'public';
+  if (!assignment.hidden) assignment.elements.category_id.value = String(board.category_id ?? '');
+}
+
+function selectCategory() {
+  const category = categories.find(item => String(item.id) === get('category-select').value);
+  const form = get('category-form');
+  form.elements.title.value = category?.title ?? '';
+  form.elements.position.value = category?.position ?? 0;
+  get('delete-category').hidden = !category;
+}
+
+async function loadCategories() {
+  categories = await request('/admin/categories');
+  get('category-select').replaceChildren(option('', uiText("admin.novaya_kategoriya")), ...categories.map(item => option(item.id, item.title)));
+  get('category-assignment').elements.category_id.replaceChildren(option('', uiText("admin.bez_kategorii")), ...categories.map(item => option(item.id, item.title)));
+  selectCategory();
+  selectBoard();
 }
 
 function openBoard(board) {
@@ -352,16 +691,16 @@ function openBoard(board) {
   controls.is_active.checked = board?.is_active ?? true;
   controls.is_nsfw.checked = board?.is_nsfw ?? false;
   get('board-media').replaceChildren(...Object.entries(mediaFields).map(([key, spec]) =>
-    field(key, spec, board?.media_overrides[key], 'Как на сайте')));
-  get('media-warning').textContent = board?.telegram_sync_warning ?? '';
-  get('save-board').textContent = board ? 'Сохранить изменения' : 'Создать доску';
+    field(key, spec, board?.media_overrides[key], uiText("admin.kak_na_sayte"))));
+  setLocalized(get('media-warning'), "textContent", board?.telegram_sync_warning ?? '');
+  setLocalized(get('save-board'), "textContent", board ? uiText("admin.sohranit_izmeneniya") : uiText("admin.sozdat_dosku"));
   get('delete-board').hidden = !board;
 }
 
 async function loadBoards(slug = boardSelect.value) {
   boards = await request('/admin/boards');
   boardSelect.replaceChildren(...boards.map(board =>
-    option(board.slug, `/${board.slug}/ — ${board.title}${board.is_active ? '' : ' (неактивна)'}`)));
+    option(board.slug, uiText("admin.board_option", {value1: (board.slug),value2: (board.title),value3: (board.is_active ? '' : uiText("admin.neaktivna_2"))}))));
   if (boards.some(board => board.slug === slug)) boardSelect.value = slug;
   selectBoard();
 }
@@ -377,25 +716,25 @@ async function loadThreads(cursor = null) {
   if (!cursor) list.replaceChildren();
   for (const thread of page.items) {
     const item = element('li');
-    const button = element('button', `#${thread.id} · ${thread.subject || 'Без заголовка'}`);
-    button.onclick = action(() => openThread(String(thread.id)), 'Тред загружен.');
+    const button = element('button', uiText("admin.thread_list_item", {value1: (thread.id),value2: (thread.subject || uiText("common.untitled"))}));
+    button.onclick = action(() => openThread(String(thread.id)), uiText("admin.tred_zagruzhen"));
     item.append(button);
     list.append(item);
   }
   threadCursor = page.next_cursor;
   get('more-threads').hidden = !threadCursor;
-  if (!list.children.length) list.append(element('li', 'Видимых тредов нет.'));
+  if (!list.children.length) list.append(element('li', uiText("admin.vidimyh_tredov_net")));
 }
 
 function editThread(id, thread) {
   activeThread = id;
-  get('thread-title').textContent = `Тред #${id}`;
+  setLocalized(get('thread-title'), "textContent", uiText("admin.tred_value1", {value1: (id)}));
   get('thread-box').hidden = false;
   threadForm.elements.subject.value = thread?.subject ?? '';
   threadForm.elements.subject.dataset.initial = thread?.subject ?? '';
-  threadForm.elements.subject.placeholder = thread ? '' : 'Оставьте пустым, чтобы сохранить заголовок';
+  setLocalized(threadForm.elements.subject, "placeholder", thread ? '' : uiText("admin.ostavte_pustym_chtoby_sohranit_zagolovok"));
   get('thread-flags').replaceChildren(...Object.entries(flags).map(([key, label]) =>
-    field(key, [label, 'bool'], thread?.[key], 'Без изменений')));
+    field(key, [label, 'bool'], thread?.[key], uiText("admin.bez_izmeneniy"))));
   for (const key of Object.keys(flags)) {
     threadForm.elements[key].dataset.initial = threadForm.elements[key].value;
   }
@@ -405,11 +744,11 @@ function postItem(post, deletable) {
   const item = element('li');
   item.dataset.postId = post.id;
   item.append(element('strong', `#${post.id} · ${post.author_name}`));
-  item.append(element('p', post.body || (post.media.length ? `Вложений: ${post.media.length}` : 'Пустой пост')));
+  item.append(element('p', post.body || (post.media.length ? uiText("admin.vlozheniy_value1", {value1: (post.media.length)}) : uiText("admin.pustoy_post"))));
   if (deletable) {
-    const button = element('button', 'Удалить ответ');
+    const button = element('button', uiText("admin.udalit_otvet"));
     button.className = 'danger';
-    button.onclick = action(() => deletePost(String(post.id), item), 'Ответ удалён.');
+    button.onclick = action(() => deletePost(String(post.id), item), uiText("admin.otvet_udalyon"));
     item.append(button);
   }
   return item;
@@ -421,7 +760,7 @@ async function openThread(id, cursor = null) {
   if (!cursor) {
     editThread(id, page.thread);
     get('thread-posts').hidden = false;
-    get('op').replaceChildren(page.op ? postItem(page.op, false) : element('li', 'Первый пост отсутствует.'));
+    get('op').replaceChildren(page.op ? postItem(page.op, false) : element('li', uiText("admin.pervyy_post_otsutstvuet")));
     replies.replaceChildren();
   }
   replies.prepend(...page.replies.map(post => postItem(post, true)));
@@ -430,7 +769,7 @@ async function openThread(id, cursor = null) {
 }
 
 async function deletePost(id, item) {
-  if (!confirm(`Удалить ответ #${id} без возможности восстановления?`)) return false;
+  if (!confirm(uiText("admin.udalit_otvet_value1_bez_vozmozhnosti_vosstanovleniya", {value1: (id)}))) return false;
   await request('/admin/posts/' + id, 'DELETE');
   (item ?? get('replies').querySelector(`[data-post-id="${id}"]`))?.remove();
   return true;
@@ -439,32 +778,34 @@ async function deletePost(id, item) {
 async function loadBans() {
   const bans = await request('/admin/ip_bans');
   get('bans').replaceChildren(...bans.map(ban => {
-    const item = element('li', `${ban.ip} · ${new Date(ban.created_at).toLocaleString('ru')} · ${ban.reason || 'Без причины'} `);
-    const button = element('button', 'Снять бан');
+    const item = element('li', uiText("admin.ban_entry", {value1: (ban.ip),
+      get value2() { return ImageboardLocale.date(ban.created_at, {year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'}); },
+      value3: (ban.reason || uiText("admin.bez_prichiny"))}));
+    const button = element('button', uiText("admin.snyat_ban"));
     button.onclick = action(async () => {
       await request('/admin/ip_bans/' + encodeURIComponent(ban.ip), 'DELETE');
       item.remove();
-    }, 'Бан снят.');
+    }, uiText("admin.ban_snyat"));
     item.append(button);
     return item;
   }));
-  if (!bans.length) get('bans').append(element('li', 'Активных банов нет.'));
+  if (!bans.length) get('bans').append(element('li', uiText("admin.aktivnyh_banov_net")));
 }
 
 function appearanceFields(settings) {
   const appearance = settings.appearance;
-  const label = element('label', 'Тема');
+  const label = element('label', uiText("admin.tema"));
   const select = element('select');
   select.name = 'appearance.active_theme';
   if (!Object.hasOwn(themes, appearance.active_theme)) {
-    select.append(option(appearance.active_theme, 'Сохранённая тема'));
+    select.append(option(appearance.active_theme, uiText("admin.sohranyonnaya_tema")));
   }
   select.append(...Object.entries(themes).map(([name, theme]) => option(name, theme.label)));
   select.value = appearance.active_theme;
   label.append(select);
   const preview = element('section');
   preview.id = 'preview';
-  preview.setAttribute('aria-label', 'Предпросмотр оформления');
+  preview.setAttribute('aria-label', uiText("admin.predprosmotr_oformleniya"));
   preview.append(element('strong'), element('p'));
   return [label, ...Object.entries(colors).map(([key, caption]) => {
     const value = appearance.style_vars[key];
@@ -484,8 +825,8 @@ function updatePreview() {
   preview.style.setProperty('--preview-accent', accent);
   preview.style.backgroundColor = surface;
   preview.style.color = text;
-  preview.querySelector('strong').textContent = controls['site.title'].value || 'Название сайта';
-  preview.querySelector('p').textContent = controls['site.description'].value || 'Текст на фоне темы';
+  setLocalized(preview.querySelector('strong'), "textContent", controls['site.title'].value || uiText("admin.nazvanie_sayta"));
+  setLocalized(preview.querySelector('p'), "textContent", controls['site.description'].value || uiText("admin.tekst_na_fone_temy"));
 }
 
 function drawSettings(settings) {
@@ -494,45 +835,76 @@ function drawSettings(settings) {
   container.replaceChildren();
   for (const [group, caption, specs] of settingsGroups) {
     const details = element('details');
-    details.open = expanded.has(caption);
+    details.open = expanded.has(String(caption));
     const fields = element('div');
     fields.className = 'fields';
     fields.append(...Object.entries(specs).map(([key, spec]) =>
       field(group + '.' + key, spec, settings[group][key])));
+    if (group === 'thread') fields.append(element('p', uiText("admin.schitayutsya_i_popytki_otklonyonnye_posle_proverki_limita_okno_nachina")));
     details.append(element('summary', caption), fields);
     container.append(details);
   }
   const appearance = element('details');
-  appearance.open = expanded.has('Внешний вид');
+  appearance.open = expanded.has(uiText("admin.vneshniy_vid"));
   const fields = element('div');
   fields.className = 'fields';
   fields.append(...appearanceFields(settings));
-  appearance.append(element('summary', 'Внешний вид'), fields);
+  appearance.append(element('summary', uiText("admin.vneshniy_vid")), fields);
   container.append(appearance);
+  const sections = element('details');
+  sections.append(element('summary', uiText("admin.informatsionnye_razdely")));
+  const rows = element('div');
+  rows.id = 'information-sections';
+  rows.dataset.initial = JSON.stringify(settings.site.sections);
+  const addSection = (section = {title: '', body: ''}) => {
+    const row = element('div');
+    row.className = 'information-section';
+    row.append(field('section-title', [uiText("admin.zagolovok"), 'text', 200], section.title),
+      field('section-body', [uiText("admin.soderzhimoe"), 'area', 5000], section.body));
+    const remove = element('button', uiText("admin.udalit_razdel"));
+    remove.type = 'button'; remove.onclick = () => row.remove();
+    row.append(remove); rows.append(row);
+  };
+  settings.site.sections.forEach(addSection);
+  const add = element('button', uiText("admin.dobavit_razdel"));
+  add.type = 'button'; add.onclick = () => { if (rows.children.length < 20) addSection(); };
+  sections.append(rows, add); container.append(sections);
   for (const control of container.querySelectorAll('[name]')) control.dataset.initial = control.value;
   settingsForm.hidden = false;
   updatePreview();
 }
 
-async function start() {
-  const user = await request('/auth/me');
+async function start(initial = false) {
+  // при первом открытии у гостя ещё нет сессии
+  let user;
+  try {
+    user = await request('/auth/me');
+  } catch (error) {
+    if (!initial || error.status !== 401) throw error;
+    show('');
+    return;
+  }
   if (!['owner', 'admin', 'moderator'].includes(user.role)) {
     panel.hidden = true;
     login.hidden = true;
     get('nonstaff-box').hidden = false;
-    show('Для панели нужна учётная запись сотрудника.', true);
+    show(uiText("admin.dlya_paneli_nuzhna_uchyotnaya_zapis_sotrudnika"), true);
     return;
   }
   login.hidden = true;
   get('nonstaff-box').hidden = true;
   panel.hidden = false;
-  get('user').textContent = `${user.login} (${user.role})`;
+  setLocalized(get('user'), "textContent", `${user.login} (${user.role})`);
   canEditBoards = ['owner', 'admin'].includes(user.role);
+  isOwner = user.role === 'owner';
+  get('categories-section').hidden = !isOwner;
   boardForm.hidden = !canEditBoards;
   get('new-board').hidden = !canEditBoards;
   get('settings-section').hidden = user.role !== 'owner';
   await loadBoards();
-  show('Вы вошли в панель.');
+  if (isOwner) await loadCategories();
+  if (isOwner) await drawBranding();
+  show(uiText("admin.vy_voshli_v_panel"));
 }
 
 get('login-form').onsubmit = action(async event => {
@@ -548,12 +920,36 @@ const logout = action(async () => {
 });
 get('logout').onclick = logout;
 get('nonstaff-logout').onclick = logout;
-get('load-boards').onclick = action(() => loadBoards(), 'Список досок обновлён.');
+get('load-boards').onclick = action(() => loadBoards(), uiText("admin.spisok_dosok_obnovlyon"));
+get('category-select').onchange = selectCategory;
+get('new-category').onclick = () => { get('category-select').value = ''; selectCategory(); };
+get('category-form').onsubmit = action(async event => {
+  const form = event.currentTarget;
+  const id = get('category-select').value;
+  await request('/admin/categories' + (id ? '/' + encodeURIComponent(id) : ''), id ? 'PUT' : 'POST', {
+    title: form.elements.title.value.trim(), position: form.elements.position.valueAsNumber,
+  });
+  await loadCategories();
+}, uiText("admin.kategoriya_sohranena"));
+get('delete-category').onclick = action(async () => {
+  const id = get('category-select').value;
+  if (!id || !confirm(uiText("admin.udalit_kategoriyu_doski_sohranyatsya_bez_kategorii"))) return false;
+  await request('/admin/categories/' + encodeURIComponent(id), 'DELETE');
+  await loadBoards();
+  await loadCategories();
+}, uiText("admin.kategoriya_udalena"));
+get('category-assignment').onsubmit = action(async event => {
+  const value = event.currentTarget.elements.category_id.value;
+  await request('/admin/boards/' + encodeURIComponent(boardSelect.value) + '/category', 'PUT', {
+    category_id: value ? Number(value) : null,
+  });
+  await loadBoards();
+}, uiText("admin.kategoriya_doski_sohranena"));
 boardSelect.onchange = selectBoard;
 get('new-board').onclick = action(() => openBoard());
 get('reset-media').onclick = action(() => {
   for (const key of Object.keys(mediaFields)) boardForm.elements[key].value = '';
-  get('media-warning').textContent = '';
+  setLocalized(get('media-warning'), "textContent", '');
 });
 boardForm.onsubmit = action(async () => {
   const controls = boardForm.elements;
@@ -570,24 +966,24 @@ boardForm.onsubmit = action(async () => {
     ? await request('/admin/boards/' + encodeURIComponent(editingBoard), 'PATCH', data)
     : await request('/admin/boards', 'POST', {...data, slug: controls.slug.value.trim()});
   return refreshAfterWrite(() => loadBoards(board.slug));
-}, 'Доска сохранена.');
+}, uiText("admin.doska_sohranena"));
 get('delete-board').onclick = action(async () => {
-  if (!confirm(`Удалить /${editingBoard}/ со всеми тредами без возможности восстановления?`)) return false;
+  if (!confirm(uiText("admin.udalit_value1_so_vsemi_tredami_bez_vozmozhnosti_vosstanovleniya", {value1: (editingBoard)}))) return false;
   await request('/admin/boards/' + encodeURIComponent(editingBoard), 'DELETE');
   boardForm.hidden = true;
   return refreshAfterWrite(loadBoards);
-}, 'Доска удалена.');
-get('load-threads').onclick = action(() => loadThreads(), 'Список тредов загружен.');
-get('more-threads').onclick = action(() => loadThreads(threadCursor), 'Список тредов дополнен.');
-get('lookup-thread').onsubmit = action(event => openThread(event.currentTarget.elements.id.value), 'Тред загружен.');
+}, uiText("admin.doska_udalena"));
+get('load-threads').onclick = action(() => loadThreads(), uiText("admin.spisok_tredov_zagruzhen"));
+get('more-threads').onclick = action(() => loadThreads(threadCursor), uiText("admin.spisok_tredov_dopolnen"));
+get('lookup-thread').onsubmit = action(event => openThread(event.currentTarget.elements.id.value), uiText("admin.tred_zagruzhen"));
 get('edit-by-id').onclick = action(() => {
   const lookup = get('lookup-thread');
   if (!lookup.reportValidity()) return false;
   editThread(lookup.elements.id.value);
   get('thread-posts').hidden = true;
-}, 'Можно изменить тред по ID.');
-get('delete-by-id').onsubmit = action(event => deletePost(event.currentTarget.elements.id.value), 'Ответ удалён.');
-get('more-replies').onclick = action(() => openThread(activeThread, replyCursor), 'Ответы загружены.');
+}, uiText("admin.mozhno_izmenit_tred_po_id"));
+get('delete-by-id').onsubmit = action(event => deletePost(event.currentTarget.elements.id.value), uiText("admin.otvet_udalyon"));
+get('more-replies').onclick = action(() => openThread(activeThread, replyCursor), uiText("admin.otvety_zagruzheny"));
 threadForm.onsubmit = action(async () => {
   const controls = threadForm.elements;
   const update = {};
@@ -597,29 +993,83 @@ threadForm.onsubmit = action(async () => {
     if (value !== null && controls[key].value !== controls[key].dataset.initial) update[key] = value;
   }
   if (!Object.keys(update).length) {
-    show('Изменений нет.');
+    show(uiText("admin.izmeneniy_net"));
     return false;
   }
   const thread = await request('/admin/threads/' + activeThread, 'PATCH', update);
   editThread(activeThread, thread);
   if (get('thread-list').children.length) return refreshAfterWrite(loadThreads);
-}, 'Тред сохранён.');
+}, uiText("admin.tred_sohranyon"));
 get('delete-thread').onclick = action(async () => {
-  if (!confirm(`Удалить тред #${activeThread} со всеми ответами без возможности восстановления?`)) return false;
+  if (!confirm(uiText("admin.udalit_tred_value1_so_vsemi_otvetami_bez_vozmozhnosti_vosstanovleniya", {value1: (activeThread)}))) return false;
   await request('/admin/threads/' + activeThread, 'DELETE');
   get('thread-box').hidden = true;
   activeThread = '';
   if (get('thread-list').children.length) return refreshAfterWrite(loadThreads);
-}, 'Тред удалён.');
-get('load-bans').onclick = action(loadBans, 'Список банов загружен.');
+}, uiText("admin.tred_udalyon"));
+get('load-bans').onclick = action(loadBans, uiText("admin.spisok_banov_zagruzhen"));
 get('ban-form').onsubmit = action(async event => {
   const form = event.currentTarget;
   const {ip, reason} = Object.fromEntries(new FormData(form));
   await request('/admin/ip_bans', 'POST', {ip: ip.trim(), reason: reason.trim() || null});
   form.reset();
   return refreshAfterWrite(loadBans);
-}, 'Бан добавлен.');
-get('load-settings').onclick = action(async () => drawSettings(await request('/admin/settings')), 'Настройки загружены.');
+}, uiText("admin.ban_dobavlen"));
+get('load-settings').onclick = action(async () => {
+  drawSettings(await request('/admin/settings')); await loadPublicAppearance();
+}, uiText("admin.nastroyki_zagruzheny"));
+async function drawBoardStatistics() {
+  const host = get('board-statistics');
+  host.replaceChildren();
+  const board = boards.find(item => item.slug === boardSelect.value);
+  if (!canEditBoards || board?.board_type !== 'public') return;
+  const slug = board.slug;
+  const settings = await request('/admin/boards/' + encodeURIComponent(slug) + '/statistics');
+  if (boardSelect.value !== slug) return;
+  const form = element('form'); form.id = 'board-statistics-form';
+  form.append(field('activity_window_hours', [uiText("admin.period_statistiki"), 'period'], settings.activity_window_hours, uiText("admin.kak_na_sayte")),
+    field('show_historical', [uiText("admin.istoricheskoe_chislo"), 'bool'], settings.show_historical, uiText("admin.kak_na_sayte")),
+    field('show_speed', [uiText("admin.skorost"), 'bool'], settings.show_speed, uiText("admin.kak_na_sayte")));
+  form.append(element('button', uiText("admin.sohranit_statistiku_doski")));
+  form.onsubmit = action(async () => {
+    const values = {};
+    for (const [key, kind] of [['activity_window_hours','period'],['show_historical','bool'],['show_speed','bool']]) {
+      values[key] = readField(form.elements[key], kind);
+    }
+    await request('/admin/boards/' + encodeURIComponent(slug) + '/statistics', 'PATCH', values);
+  }, uiText("admin.statistika_doski_sohranena"));
+  host.replaceChildren(form);
+}
+async function drawBranding() {
+  const settings = await request('/site/settings');
+  updateFavicon(settings);
+  get('branding-controls').replaceChildren(...['logo', 'favicon'].map(kind => {
+    const box = element('section');
+    box.append(element('h3', kind === 'logo' ? uiText("admin.logotip") : 'Favicon'));
+    box.append(element('p', kind === 'logo' ? uiText("admin.png_jpeg_webp_do_2_mib_i_2048_2048_bez_animatsii") : uiText("admin.png_ico_do_512_kib_i_512_512_bez_animatsii")));
+    const url = settings[kind + '_url'];
+    if (url) {
+      const image = element('img'); image.src = url; image.alt = kind;
+      image.style.maxWidth = '160px'; image.style.maxHeight = '64px';
+      box.append(image);
+    }
+    const form = element('form'); form.id = 'branding-' + kind;
+    const file = element('input'); file.type = 'file'; file.name = 'file'; file.required = true;
+    file.accept = kind === 'logo' ? '.png,.jpg,.jpeg,.webp' : '.png,.ico';
+    const upload = element('button', uiText("admin.zagruzit_ili_zamenit"));
+    form.append(file, upload);
+    form.onsubmit = action(async () => {
+      await request('/admin/site/branding/' + kind, 'PUT', file.files[0]);
+      await drawBranding();
+    }, uiText("admin.izobrazhenie_sohraneno"));
+    const remove = element('button', uiText("common.delete")); remove.type = 'button'; remove.disabled = !url;
+    remove.id = 'delete-branding-' + kind;
+    remove.onclick = action(async () => {
+      await request('/admin/site/branding/' + kind, 'DELETE'); await drawBranding();
+    }, uiText("admin.izobrazhenie_udaleno"));
+    box.append(form, remove); return box;
+  }));
+}
 settingsForm.oninput = updatePreview;
 settingsForm.addEventListener('invalid', event => {
   const details = event.target.closest('details');
@@ -640,11 +1090,19 @@ settingsForm.onsubmit = action(async () => {
     const control = controls['appearance.' + key];
     return control.dataset.initial === control.value ? [] : [[key, control.value]];
   });
-  if (!changes.length && !changedColors.length) {
-    show('Изменений нет.');
+  const sectionValues = [...get('information-sections').children].map(row => ({
+    title: row.querySelector('[name="section-title"]').value,
+    body: row.querySelector('[name="section-body"]').value,
+  }));
+  if (!changes.length && !changedColors.length && JSON.stringify(sectionValues) === get('information-sections').dataset.initial) {
+    show(uiText("admin.izmeneniy_net"));
     return false;
   }
   const settings = await request('/admin/settings');
+  settings.site.sections = [...get('information-sections').children].map(row => ({
+    title: row.querySelector('[name="section-title"]').value,
+    body: row.querySelector('[name="section-body"]').value,
+  }));
   if (!changes.some(([group]) => group === 'backup')) delete settings.backup;
   for (const [group, key, value] of changes) settings[group][key] = value;
   for (const [key, value] of changedColors) {
@@ -652,8 +1110,10 @@ settingsForm.onsubmit = action(async () => {
     else delete settings.appearance.style_vars[key];
   }
   drawSettings(await request('/admin/settings', 'PUT', settings));
-}, 'Настройки сохранены.');
-action(start)();
+  await loadPublicAppearance();
+}, uiText("admin.nastroyki_sohraneny"));
+action(() => start(true))();
+void loadPublicAppearance();
 </script>
 </body>
 </html>

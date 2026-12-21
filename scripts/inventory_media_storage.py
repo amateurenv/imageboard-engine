@@ -71,6 +71,9 @@ async def inventory_media_storage(
                 info = (parent / name).lstat()
                 if not stat.S_ISDIR(info.st_mode) or info.st_dev != root_device:
                     raise ValueError(f"unexpected entry in media storage: {parent / name}")
+            # брендинг имеет отдельный lifecycle и не расходует квоты вложений
+            if parent == storage.root and "branding" in dirs:
+                dirs.remove("branding")
             for name in files:
                 file = parent / name
                 path = file.relative_to(storage.root).as_posix()

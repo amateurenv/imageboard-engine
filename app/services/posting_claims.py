@@ -10,9 +10,16 @@ from asyncpg import Connection, Pool
 from app.core.security import hash_token
 from app.core.site_settings import SiteSettings
 from app.repositories.posting_claims import ClaimBoard, PostingClaim, PostingClaimsRepository
-from app.repositories.threads import PostCreationResult, ThreadCreationResult, ThreadsRepository
+from app.repositories.threads import (
+    EMPTY_PUBLICATION,
+    PostCreationResult,
+    Publication,
+    ThreadCreationResult,
+    ThreadsRepository,
+)
 from app.repositories.users import UserRecord
 from app.schemas.boards import BoardMediaOverrides
+from app.schemas.posting_claims import ClaimMediaStatus
 from app.services.media_policy import (
     MediaAttachment,
     MediaPolicy,
@@ -65,6 +72,14 @@ class PostingClaimsService:
         self._claims = PostingClaimsRepository(pool)
         self._threads = ThreadsRepository(pool)
 
+    async def attachment_limit(self, slug: str) -> int:
+        """вернуть действующий лимит вложений активной доски"""
+
+        board = await self._claims.get_board(slug)
+        if board is None:
+            raise PostingClaimError("board_not_found", 404)
+        return self._policy(board).max_attachments_per_post
+
     async def create(self, slug: str, actor: UserRecord | None) -> tuple[str, PostingClaim]:
         """выдать token один раз после проверки policy новой публикации"""
 
@@ -100,6 +115,7 @@ class PostingClaimsService:
     async def create_thread_with_media(
         self, board: ClaimBoard, actor: UserRecord | None, subject: str, author_name: str | None,
         body: str, deletion_hash: str | None, token: str, media_ids: list[int],
+        *, publication: Publication = EMPTY_PUBLICATION, references: list[int] | None = None,
     ) -> ThreadCreationResult:
         """создать тред и прикрепить media без промежуточного коммита"""
 
@@ -112,6 +128,7 @@ class PostingClaimsService:
                     connection, board_id=board.id, subject=subject, author_name=author_name,
                     body=body, author_user_id=None if actor is None else actor.id,
                     deletion_password_hash=deletion_hash,
+                    publication=publication, reference_ids=references,
                 )
                 await self._claims.attach_and_consume(
                     connection,
@@ -125,17 +142,20 @@ class PostingClaimsService:
     async def create_post_with_media(
         self, board: ClaimBoard, thread_id: int, actor: UserRecord | None, author_name: str | None,
         body: str, references: list[int], deletion_hash: str | None, token: str,
-        media_ids: list[int],
+        media_ids: list[int], *, publication: Publication = EMPTY_PUBLICATION,
     ) -> PostCreationResult:
         """создать ответ и прикрепить media без частичного состояния"""
 
         async with self._pool.acquire() as connection:
             async with connection.transaction():
+                if not await self._threads.lock_reply_thread(connection, thread_id):
+                    raise PostingClaimError("thread_not_found", 404)
                 claim = await self._validate_claim(connection, board, actor, token, media_ids)
                 result = await self._threads.create_post_in_transaction(
                     connection, thread_id=thread_id, author_name=author_name, body=body,
                     reference_ids=references, author_user_id=None if actor is None else actor.id,
                     deletion_password_hash=deletion_hash,
+                    publication=publication,
                 )
                 await self._claims.attach_and_consume(
                     connection,
@@ -145,6 +165,21 @@ class PostingClaimsService:
                     self._new_public_keys(media_ids),
                 )
         return result
+
+    async def get_media_status(
+        self, slug: str, token: str, actor: UserRecord | None
+    ) -> list[ClaimMediaStatus] | None:
+        """вернуть только состояния файлов из собственного действующего claim"""
+
+        rows = await self._claims.list_media_status(
+            slug, hash_token(token), None if actor is None else actor.id
+        )
+        if not rows:
+            return None
+        return [
+            ClaimMediaStatus(id=row["id"], processing_state=row["processing_state"])
+            for row in rows if row["id"] is not None
+        ]
 
     async def publish_sticker(
         self, *, thread_id: int | None, actor: UserRecord, token: str, media_id: int,

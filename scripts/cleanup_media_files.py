@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.core.database import close_postgres_pool, create_postgres_pool
 from app.core.maintenance import Maintenance
 from app.repositories.media import MediaRepository
+from app.services.branding import BrandingFiles, cleanup_banner_files
 from app.services.media_quota import MediaQuota
 from app.services.media_storage import MediaStorage
 
@@ -41,7 +42,9 @@ async def cleanup_media_files(
         pool = await create_postgres_pool(settings)
         try:
             await MediaQuota(pool, storage, settings).check_inventory()
-            return await _cleanup_media_files(MediaRepository(pool), storage)
+            completed = await _cleanup_media_files(MediaRepository(pool), storage)
+            await cleanup_banner_files(pool, BrandingFiles(storage.root))
+            return completed
         finally:
             await close_postgres_pool(pool)
 

@@ -83,6 +83,7 @@ class BoardSummary(BaseModel):
 
     # фронтенд не собирает URL из технических id или display name
     canonical_url: str = ""
+    category_id: int | None = None
 
 
 class BoardListResponse(BaseModel):
@@ -158,3 +159,5 @@ class BoardManagement(BaseModel):
     media_overrides: BoardMediaOverrides
     # админка показывает это до сохранения слишком тяжёлого режима без Telegram
     telegram_sync_warning: str | None = None
+    category_id: int | None = None
+    board_type: str = 'public'

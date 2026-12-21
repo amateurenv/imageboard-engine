@@ -2,7 +2,8 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from asyncpg import UniqueViolationError
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
 from app.api.dependencies import (
     IpBansRepositoryDependency,
@@ -13,11 +14,18 @@ from app.api.dependencies import (
     ThreadsServiceDependency,
     check_ip_bans,
     get_client_ip,
+    require_csrf,
 )
-from app.core.pagination import decode_thread_cursor
+from app.core.pagination import MAX_PUBLIC_ID, ThreadSort, decode_thread_cursor
 from app.repositories.boards import BoardsRepository
 from app.schemas.boards import BoardListResponse, BoardSummary
-from app.schemas.threads import ThreadCreate, ThreadListResponse, ThreadWithPosts
+from app.schemas.threads import (
+    ThreadCreate,
+    ThreadDetail,
+    ThreadFeedResponse,
+    ThreadListResponse,
+    ThreadWithPosts,
+)
 from app.services.boards import BoardsService
 from app.services.media_policy import MediaPolicyError
 from app.services.posting_claims import PostingClaimError
@@ -84,7 +92,7 @@ async def list_threads(
         default=None,
         description="cursor из предыдущего ответа",
     ),
-) -> ThreadListResponse | None:
+) -> ThreadListResponse:
     """страница тредов доски"""
 
     thread_cursor = decode_thread_cursor(cursor, slug)
@@ -93,6 +101,38 @@ async def list_threads(
         raise HTTPException(status_code=404, detail="board not found")
 
     return response
+
+
+@router.get("/{slug}/feed", response_model=ThreadFeedResponse)
+async def list_board_feed(
+    slug: str,
+    threads_service: ThreadsServiceDependency,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    cursor: str | None = None,
+    sort: ThreadSort = "activity",
+) -> ThreadFeedResponse:
+    """прочитать ленту обычной доски"""
+
+    scope = f"/{slug}"
+    thread_cursor = decode_thread_cursor(cursor, scope, sort)
+    response = await threads_service.list_feed(slug, "public", scope, thread_cursor, limit, sort)
+    if response is None:
+        raise HTTPException(status_code=404, detail="board not found")
+    return response
+
+
+@router.get("/{slug}/threads/{thread_number}", response_model=ThreadDetail)
+async def resolve_thread(
+    slug: str,
+    thread_number: Annotated[int, Path(ge=1, le=MAX_PUBLIC_ID)],
+    threads_service: ThreadsServiceDependency,
+) -> ThreadDetail:
+    """разрешить канонический номер треда обычной доски"""
+
+    thread = await threads_service.resolve_thread(slug, "public", thread_number)
+    if thread is None:
+        raise HTTPException(status_code=404, detail="thread not found")
+    return thread
 
 
 @router.post("/{slug}/threads", response_model=ThreadWithPosts, status_code=201)
@@ -109,12 +149,18 @@ async def create_thread(
 
     # забаненные IP не могут создавать треды
     await check_ip_bans(request, ip_bans_repository)
+    if current_user is not None and (thread_create.publication_key or thread_create.author_mode):
+        await require_csrf(request)
 
     # rate limit создания тредов на доску
     await spam_service.check_thread_limit(get_client_ip(request), slug)
 
     try:
         thread = await threads_service.create_thread(slug, thread_create, current_user)
+    except UniqueViolationError as exc:
+        if exc.constraint_name != "publication_keys_pkey":
+            raise
+        raise HTTPException(status_code=409, detail={"code": "publication_already_used"}) from exc
     except PostingPermissionError as exc:
         raise HTTPException(
             status_code=exc.http_status,

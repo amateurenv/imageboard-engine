@@ -13,8 +13,8 @@ name = "imageboard-engine"
 version = "0.1.0"
 # короткое описание
 description = "A configurable imageboard engine built with FastAPI."
-# подробное описание в README.md
-readme = "README.md"
+# описание попадает в метаданные обоих архивов
+readme = "BACKEND.md"
 # нужна версия python 3.14 или новее
 requires-python = ">=3.14"
 # пакеты для работы приложения
@@ -54,9 +54,23 @@ dev = [
 ]
 
 # настройки hatchling
-[tool.hatch.build.targets.wheel]
-# в пакет попадёт папка app
-packages = ["app"]
+[tool.hatch.build]
+# в оба архива кладём только код сервера и ресурсы панели
+include = [
+    "/app/**/*.py",
+    "/app/api/admin.html",
+    "/app/api/theme.css",
+    "/app/api/theme.js",
+    "/app/api/ui/admin.svg",
+    "/app/api/ui/banner-editor.css",
+    "/app/api/ui/banner-editor.js",
+    "/app/api/ui/locale.js",
+    "/app/api/ui/locales/registry.json",
+    "/app/api/ui/locales/*/common.json",
+    "/app/api/ui/locales/*/errors.json",
+    "/app/api/ui/locales/*/admin.json",
+]
+exclude = ["/app/api/ui/locales/template/**"]
 
 # настройки pytest
 [tool.pytest.ini_options]

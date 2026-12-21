@@ -7,26 +7,34 @@ on:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    # каждой группе даём свои сервисы и пустую базу
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - database: stage9_test
+            redis_port: 16401
+          - database: search_test
+            redis_port: 16399
     env:
-      DATABASE_URL: postgresql://imageboard_app:change-me@localhost:5432/imageboard_test
-      REDIS_URL: redis://localhost:6379/0
-      TEST_DATABASE_URL: postgresql://imageboard_app:change-me@localhost:5432/imageboard_test
-      TEST_REDIS_URL: redis://localhost:6379/15
+      DATABASE_URL: postgresql://imageboard_app:change-me@localhost:55495/${{ matrix.database }}
+      REDIS_URL: redis://127.0.0.1:${{ matrix.redis_port }}/15
+      MEDIA_STORAGE_ROOT: ${{ github.workspace }}/media
 
     services:
       postgresql:
         image: postgres:16
         env:
-          POSTGRES_DB: imageboard_test
+          POSTGRES_DB: ${{ matrix.database }}
           POSTGRES_USER: imageboard_app
           POSTGRES_PASSWORD: change-me
-        ports: ["5432:5432"]
+        ports: ["55495:5432"]
         options: >-
-          --health-cmd "pg_isready -U imageboard_app -d imageboard_test"
+          --health-cmd "pg_isready -U imageboard_app -d ${{ matrix.database }}"
           --health-interval 10s --health-timeout 5s --health-retries 5
       redis:
         image: redis:7-alpine
-        ports: ["6379:6379"]
+        ports: ["${{ matrix.redis_port }}:6379"]
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s --health-timeout 5s --health-retries 5
@@ -39,7 +47,11 @@ jobs:
           python-version: "3.14"
 
       - name: Install media dependencies
-        run: sudo apt-get update && sudo apt-get install --yes ffmpeg librlottie0-1 util-linux nginx
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg librlottie0-1 util-linux nginx redis-server
+          ffmpeg -hide_banner -encoders | grep -w libwebp
+          test -x /usr/bin/prlimit
 
       - name: Install dependencies
         run: |
@@ -52,5 +64,21 @@ jobs:
       - name: Run type checks
         run: mypy
 
+      - name: Check server archives
+        if: matrix.database == 'stage9_test'
+        run: |
+          python -m scripts.check_ui_resources
+          python -m build --outdir "$RUNNER_TEMP/packages"
+          python -m scripts.check_packages "$RUNNER_TEMP/packages"
+
       - name: Run tests
-        run: pytest
+        run: |
+          export TEST_DATABASE_URL="$DATABASE_URL" TEST_REDIS_URL="$REDIS_URL"
+          mkdir -p "$MEDIA_STORAGE_ROOT"
+          python -m scripts.migrate
+          # файлы поиска запускаем один раз в отдельном окружении
+          if [[ "${{ matrix.database }}" == search_test ]]; then
+            python -m pytest tests/test_search_integration.py tests/test_search_limits.py
+          else
+            python -m pytest --ignore=tests/test_search_integration.py --ignore=tests/test_search_limits.py
+          fi

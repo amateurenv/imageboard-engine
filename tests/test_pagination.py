@@ -1,5 +1,7 @@
 """проверка cursor и страниц тредов"""
 
+import base64
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -21,6 +23,7 @@ from app.repositories.threads import (
     GET_THREAD_REPLIES_PAGE_SQL,
     LIST_THREADS_PAGE_SQL,
     PostRecord,
+    ThreadPagePosition,
     ThreadPageRecord,
     ThreadRecord,
 )
@@ -68,9 +71,26 @@ def test_thread_cursor_round_trip_and_board_check() -> None:
     assert decoded is not None
     assert decoded.id == 15
     assert decoded.board_slug == "b"
+    legacy_payload = (
+        b'{"v":1,"board_slug":"b","sticky":false,"bumped_at":"2026-01-01T00:00:00Z","id":15}'
+    )
+    legacy_cursor = base64.urlsafe_b64encode(legacy_payload).decode("ascii").rstrip("=")
+    assert cursor == legacy_cursor
 
     with pytest.raises(HTTPException, match="invalid cursor"):
         decode_thread_cursor(cursor, "tech")
+
+
+def test_cursor_rejects_timestamp_outside_utc_range() -> None:
+    """дата с часовым поясом не должна переполнять диапазон драйвера"""
+
+    payload = {
+        "v": 1, "board_slug": "b", "sticky": False,
+        "bumped_at": "0001-01-01T00:00:00+01:00", "id": 15,
+    }
+    cursor = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    with pytest.raises(HTTPException, match="invalid cursor"):
+        decode_thread_cursor(cursor, "b")
 
 
 @pytest.mark.parametrize("cursor", ["not-base64", "e30", "a" * (MAX_CURSOR_LENGTH + 1)])
@@ -98,7 +118,7 @@ def test_pagination_sql_uses_keyset_and_limit_plus_one() -> None:
 
     assert "OFFSET" not in LIST_THREADS_PAGE_SQL
     assert "LIMIT $5" in LIST_THREADS_PAGE_SQL
-    assert "(t.bumped_at, t.id)" in LIST_THREADS_PAGE_SQL
+    assert "(t.is_sticky, t.bumped_at, t.id) <" in LIST_THREADS_PAGE_SQL
     assert "OFFSET" not in GET_THREAD_REPLIES_PAGE_SQL
     assert "LIMIT $4" in GET_THREAD_REPLIES_PAGE_SQL
 
@@ -107,30 +127,16 @@ class FakeThreadsRepository:
     """репозиторий с подготовленными страницами"""
 
     # noinspection PyMethodMayBeStatic
-    async def get_board_id_by_slug(self, slug: str) -> int | None:
-        """вернуть активную доску"""
-
-        return 1 if slug == "b" else None
-
-    # noinspection PyMethodMayBeStatic
-    async def list_threads_page(
-        self,
-        *,
-        board_id: int,
-        cursor_sticky: bool | None,
-        cursor_bumped_at: datetime | None,
-        cursor_id: int | None,
-        limit: int,
+    async def list_thread_summaries(
+        self, slug: str, position: ThreadPagePosition | None, limit: int
     ) -> list[ThreadRecord]:
-        """вернуть limit плюс одну запись для проверки next_cursor"""
+        """вернуть компактную страницу и запись для проверки следующей страницы"""
 
-        assert board_id == 1
+        assert slug == "b"
         assert limit == 2
-        assert cursor_sticky is None
-        assert cursor_bumped_at is None
-        assert cursor_id is None
+        assert position is None
 
-        return [make_thread_record(3), make_thread_record(2), make_thread_record(1)]
+        return [make_thread_record(i) for i in (3, 2, 1)]
 
     # noinspection PyMethodMayBeStatic
     async def get_thread_page(
@@ -155,7 +161,7 @@ class FakeThreadsRepository:
 
 @pytest.mark.anyio
 async def test_service_returns_thread_page_with_next_cursor() -> None:
-    """service обрезает лишнюю запись и создаёт следующий cursor"""
+    """service создаёт cursor по последней записи страницы"""
 
     service = ThreadsService(FakeThreadsRepository(), SiteSettings())
 

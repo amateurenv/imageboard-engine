@@ -3,7 +3,7 @@
 import base64
 import binascii
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import HTTPException
@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 # длинный cursor не нужен и не должен занимать память сервера
 MAX_CURSOR_LENGTH = 512
+MAX_PUBLIC_ID = 2**63 - 1
+type ThreadSort = Literal["activity", "created", "replies"]
 
 
 class ThreadCursor(BaseModel):
@@ -19,20 +21,25 @@ class ThreadCursor(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     v: Literal[1]
-    board_slug: str = Field(min_length=1, max_length=63)
+    board_slug: str = Field(min_length=1, max_length=64)
     sticky: bool
     bumped_at: datetime
-    id: int = Field(gt=0)
+    id: int = Field(gt=0, le=MAX_PUBLIC_ID)
+    sort: ThreadSort = "activity"
+    reply_count: int | None = Field(default=None, ge=0, le=MAX_PUBLIC_ID)
 
     @field_validator("bumped_at")
     @classmethod
     def require_timezone(cls, value: datetime) -> datetime:
-        """не принимать время без часового пояса"""
+        """привести время к utc в диапазоне, который поддерживает драйвер"""
 
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("timezone is required")
 
-        return value
+        try:
+            return value.astimezone(UTC)
+        except OverflowError as exc:
+            raise ValueError("timestamp out of range") from exc
 
 
 class PostCursor(BaseModel):
@@ -41,8 +48,18 @@ class PostCursor(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     v: Literal[1]
-    thread_id: int = Field(gt=0)
-    before_id: int = Field(gt=0)
+    thread_id: int = Field(gt=0, le=MAX_PUBLIC_ID)
+    before_id: int = Field(gt=0, le=MAX_PUBLIC_ID)
+
+
+class BacklinkCursor(BaseModel):
+    """позиция следующей страницы обратных ссылок одного поста"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[1]
+    post_id: int = Field(gt=0, le=MAX_PUBLIC_ID)
+    after_id: int = Field(gt=0, le=MAX_PUBLIC_ID)
 
 
 def encode_thread_cursor(
@@ -51,6 +68,8 @@ def encode_thread_cursor(
     sticky: bool,
     bumped_at: datetime,
     thread_id: int,
+    sort: ThreadSort = "activity",
+    reply_count: int | None = None,
 ) -> str:
     """создать cursor после последнего треда страницы"""
 
@@ -61,6 +80,8 @@ def encode_thread_cursor(
             sticky=sticky,
             bumped_at=bumped_at,
             id=thread_id,
+            sort=sort,
+            reply_count=reply_count,
         )
     )
 
@@ -71,7 +92,9 @@ def encode_post_cursor(*, thread_id: int, before_id: int) -> str:
     return _encode(PostCursor(v=1, thread_id=thread_id, before_id=before_id))
 
 
-def decode_thread_cursor(cursor: str | None, board_slug: str) -> ThreadCursor | None:
+def decode_thread_cursor(
+    cursor: str | None, board_slug: str, sort: ThreadSort = "activity"
+) -> ThreadCursor | None:
     """прочитать cursor тредов и сверить доску"""
 
     if cursor is None:
@@ -82,7 +105,11 @@ def decode_thread_cursor(cursor: str | None, board_slug: str) -> ThreadCursor | 
     except (ValidationError, ValueError, TypeError):
         raise _invalid_cursor() from None
 
-    if decoded.board_slug != board_slug:
+    if (
+        decoded.board_slug != board_slug
+        or decoded.sort != sort
+        or (decoded.reply_count is not None) != (sort == "replies")
+    ):
         raise _invalid_cursor()
 
     return decoded
@@ -105,11 +132,31 @@ def decode_post_cursor(cursor: str | None, thread_id: int) -> PostCursor | None:
     return decoded
 
 
+def encode_backlink_cursor(*, post_id: int, after_id: int) -> str:
+    """создать cursor после последней обратной ссылки"""
+
+    return _encode(BacklinkCursor(v=1, post_id=post_id, after_id=after_id))
+
+
+def decode_backlink_cursor(cursor: str | None, post_id: int) -> BacklinkCursor | None:
+    """прочитать cursor обратных ссылок и сверить исходный пост"""
+
+    if cursor is None:
+        return None
+    try:
+        decoded = BacklinkCursor.model_validate(_decode(cursor))
+    except (ValidationError, ValueError, TypeError):
+        raise _invalid_cursor() from None
+    if decoded.post_id != post_id:
+        raise _invalid_cursor()
+    return decoded
+
+
 def _encode(model: BaseModel) -> str:
     """сериализовать данные cursor в короткую url-safe строку"""
 
     raw = json.dumps(
-        model.model_dump(mode="json"),
+        model.model_dump(mode="json", exclude_defaults=True),
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")

@@ -67,6 +67,7 @@ async def test_list_boards_returns_public_data() -> None:
                     "post_count": 2,
                     "active_post_count": 1,
                     "canonical_url": "/b",
+                "category_id": None,
             }
         ]
     }

@@ -13,12 +13,31 @@ class ProfileModerationError(PermissionError):
     """цель не принадлежит profile-доске актора"""
 
 
+class ProfileOpeningPostError(ValueError):
+    """первый пост удаляется только вместе с тредом"""
+
+
 class ProfileModerationService:
     """менять только состояние сущностей, не текст чужих сообщений"""
 
     def __init__(self, pool: Pool) -> None:
         self._pool = pool
         self._users = UsersRepository(pool)
+
+    async def hidden_threads(self, handle: str, actor: UserRecord, before: int, limit: int) -> list[dict[str, object]]:
+        async with self._pool.acquire() as connection:
+            board = await connection.fetchrow(
+                "SELECT id, owner_user_id FROM boards WHERE slug=$1 AND board_type='profile' AND is_active", handle.lower(),
+            )
+            if board is None:
+                raise LookupError("profile not found")
+            if board["owner_user_id"] != actor.id:
+                raise ProfileModerationError("profile moderation forbidden")
+            rows = await connection.fetch(
+                "SELECT id, thread_number, subject FROM threads WHERE board_id=$1 AND is_hidden AND id<$2 ORDER BY id DESC LIMIT $3",
+                board["id"], before, limit,
+            )
+            return [dict(row) for row in rows]
 
     async def update_thread(
         self, handle: str, thread_id: int, actor: UserRecord, **changes: bool
@@ -72,7 +91,7 @@ class ProfileModerationService:
                     post_id,
                 )
                 if deleted is None:
-                    raise ValueError("opening post must be removed with its thread")
+                    raise ProfileOpeningPostError("opening post must be removed with its thread")
                 await self._log(connection, actor, "delete_post", "post", post_id, board)
         return True
 

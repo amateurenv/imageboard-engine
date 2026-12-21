@@ -41,6 +41,7 @@ from app.core.site_settings import SiteSettings
 from app.main import app
 from app.repositories.media import MediaRepository
 from app.repositories.posting_claims import PostingClaimsRepository
+from app.repositories.threads import ThreadsRepository
 from app.repositories.users import UsersRepository
 from app.services.media_policy import MEBIBYTE, MediaPolicyError, MediaType
 from app.services.media_quota import MediaQuota, MediaStorageFull, reserved_bytes, work_budget
@@ -60,6 +61,7 @@ from app.ws.manager import WebSocketManager
 from scripts.cleanup_media_files import cleanup_media_files
 from scripts.inventory_media_storage import inventory_media_storage
 from scripts.media_worker import MAX_PROCESSING_ATTEMPTS, PROCESSING_LEASE, process_job
+from scripts.migrate import execute_migration
 from scripts.monitor_media import snapshot, warnings
 
 pytestmark = pytest.mark.integration
@@ -247,6 +249,9 @@ async def test_internal_sticker_publication_visibility_and_cleanup(
         migration = PROJECT_ROOT / "migrations/024_video_stickers.sql"
         await pool.execute(migration.read_text(encoding="utf-8"))
         assert await repository.get_by_id(queued.id) == ready
+    # публикация текущим кодом требует таблиц уведомлений после проверки старой схемы
+    for name in ("035_favorites_notifications.sql", "036_notification_reasons_cascade_index.sql"):
+        await pool.execute((PROJECT_ROOT / "migrations" / name).read_text(encoding="utf-8"))
     if animated:
         assert ready.preview_path == f"previews/{queued.id}.webp" and ready.display_path is None
         assert ready.canonical_path == f"stickers/{queued.id}.{extension}"
@@ -520,9 +525,13 @@ async def http_client(
     )
     for migration in sorted((PROJECT_ROOT / "migrations").glob("*.sql")):
         number = int(migration.name.split("_", 1)[0])
-        if max_migration is not None and number > max_migration and (number != 25 or before_quota):
+        if (max_migration is not None and number > max_migration
+            and number not in ({28} if before_quota else {25, 28})):
             continue
-        await connection.execute(migration.read_text(encoding="utf-8"))
+        async with connection.transaction():
+            await execute_migration(
+                connection, migration.stem, migration.read_text(encoding="utf-8"),
+            )
 
     pool = await asyncpg.create_pool(database_url, server_settings={"search_path": schema})
     settings = SiteSettings.model_validate(
@@ -581,7 +590,863 @@ async def login(client: AsyncClient, login_name: str, password: str) -> dict[str
     return {"x-csrf-token": csrf_token}
 
 
+@pytest.mark.anyio
+async def test_public_site_settings(http_client: AsyncClient) -> None:
+    app.dependency_overrides[get_site_settings] = lambda: app.state.site_settings
+    public = (await http_client.get("/api/v1/site/settings")).json()
+    assert set(public) == {"title", "description", "rules", "information", "sections",
+                           "telegram_visible", "telegram_text", "telegram_url", "appearance",
+                           "logo_url", "favicon_url", "popular_enabled", "popular_limit"}
+    assert set(public["appearance"]) == {"active_theme", "style_vars"}
+    csrf = await login(http_client, "owner", "owner-password")
+    endpoint = "/api/v1/admin/settings"
+    settings = (await http_client.get(endpoint)).json()
+    settings["site"].update(information="<script>evil()</script>",
+                            sections=[{"title": "More", "body": "Text"}],
+                            telegram_url="https://t.me/example", telegram_visible=True,
+                            telegram_text="Telegram")
+    assert (await http_client.put(endpoint, json=settings)).status_code == 403
+    assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 200
+    public = (await http_client.get("/api/v1/site/settings")).json()
+    assert public["information"] == "<script>evil()</script>"
+    assert public["sections"] == settings["site"]["sections"]
+    assert await app.state.postgres_pool.fetchval(
+        "SELECT count(*) FROM moderation_log WHERE action='update_site_settings'"
+    ) == 1
+    assert (await http_client.get(endpoint)).json()["thread"] == settings["thread"]
+    legacy = {**settings, "site": {key: value for key, value in settings["site"].items()
+                                   if key in {"title", "description", "rules"}}}
+    assert (await http_client.put(endpoint, headers=csrf, json=legacy)).status_code == 200
+    preserved = (await http_client.get("/api/v1/site/settings")).json()
+    assert preserved["information"] == settings["site"]["information"]
+    settings["site"].update(information="", sections=[], telegram_url="", telegram_text="",
+                            telegram_visible=False)
+    assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 200
+    assert (await http_client.get("/api/v1/site/settings")).json()["sections"] == []
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "moderator", "moderator-password")
+    assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 403
+    for role in ("admin", "user"):
+        await UsersRepository(app.state.postgres_pool).create_user(
+            role, hash_password("test-password"), role
+        )
+        await http_client.post("/api/v1/auth/logout", headers=csrf)
+        csrf = await login(http_client, role, "test-password")
+        assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 403
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    assert (await http_client.get(endpoint)).status_code in (401, 403)
+
+
+@pytest.mark.anyio
+async def test_board_banner_lifecycle(
+    http_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import branding
+    from app.services.branding import BrandingFiles
+
+    if sys.platform != "linux":
+        monkeypatch.setenv("APP_ENV", "development")
+
+    pool = app.state.postgres_pool
+    await register(http_client, "alice")
+    await register(http_client, "bob")
+    await UsersRepository(pool).create_user("admin", hash_password("admin-password"), "admin")
+    await pool.execute("INSERT INTO boards (slug,title) VALUES ('public','Public')")
+    image = BytesIO()
+    Image.new("RGB", (400, 100), "red").save(image, format="PNG")
+    data = image.getvalue()
+    profile, public = "/api/v1/board-banners/alice", "/api/v1/board-banners/public"
+    assert (await http_client.get(profile)).json()["url"] is None
+    assert (await http_client.put(profile, content=data)).status_code in {401, 403}
+    csrf = await login(http_client, "alice", "profile-password")
+    assert (await http_client.put(profile, content=data)).status_code == 403
+    assert (await http_client.put(public, headers=csrf, content=data)).status_code == 403
+    assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 204
+    first = (await http_client.get(profile)).json()["url"]
+    delivered = await http_client.get(first)
+    assert delivered.status_code == 200 and delivered.headers["content-type"] == "image/jpeg"
+    assert delivered.headers["cache-control"] == "no-store"
+    assert Image.open(BytesIO(delivered.content)).size == (1600, 400)
+    assert len(delivered.content) <= 1024 * 1024
+    with monkeypatch.context() as context:
+        context.setattr(branding, "BANNER_TOTAL_LIMIT", len(delivered.content))
+        assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 503
+    with monkeypatch.context() as context:
+        def fail_decode(_data: bytes) -> bytes:
+            raise OSError("decoder timeout")
+        context.setattr(branding, "decode_banner", fail_decode)
+        assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 503
+    assert (await http_client.get(first)).content == delivered.content
+    other_id = await pool.fetchval(
+        "INSERT INTO boards (slug,title) VALUES ('old','Old') RETURNING id"
+    )
+    old_version = uuid.uuid4()
+    await pool.execute("UPDATE boards SET banner_version=$2 WHERE id=$1", other_id, old_version)
+    files = BrandingFiles(app.state.media_storage_root)
+    old_name = branding.banner_file(other_id, old_version)
+    files.write(old_name, delivered.content)
+    await pool.execute("DELETE FROM boards WHERE id=$1", other_id)
+    await branding.cleanup_banner_files(pool, files)
+    assert not (app.state.media_storage_root / "branding" / old_name).exists()
+    assert (await http_client.get(first)).content == delivered.content
+    for payload, status in ((b"invalid", 422), (b"x" * (1024 * 1024 + 1), 413)):
+        assert (await http_client.put(profile, headers=csrf, content=payload)).status_code == status
+        assert (await http_client.get(first)).status_code == 200
+    with monkeypatch.context() as context:
+        def fail_write(*args: object) -> None:
+            raise OSError("disk unavailable")
+        context.setattr(BrandingFiles, "write", fail_write)
+        assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 503
+    with monkeypatch.context() as context:
+        async def fail_audit(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("audit unavailable")
+        context.setattr(UsersRepository, "log_moderation_in_transaction", fail_audit)
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            await http_client.put(profile, headers=csrf, content=data)
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            await http_client.delete(profile, headers=csrf)
+    assert (await http_client.get(profile)).json()["url"] == first
+    assert (await http_client.get(first)).content == delivered.content
+    assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 204
+    second = (await http_client.get(profile)).json()["url"]
+    assert second != first and (await http_client.get(first)).status_code == 404
+    assert len(list((app.state.media_storage_root / "branding").glob("board-*.jpg"))) == 1
+    results = await asyncio.gather(
+        http_client.put(profile, headers=csrf, content=data),
+        http_client.put(profile, headers=csrf, content=data),
+    )
+    assert all(result.status_code == 204 for result in results)
+    assert (await http_client.get(second)).status_code == 404
+    second = (await http_client.get(profile)).json()["url"]
+    assert (await http_client.get(second)).status_code == 200
+    assert len(list((app.state.media_storage_root / "branding").glob("board-*.jpg"))) == 1
+    await inventory_media_storage(app.state.media_quota, reconcile=True)
+    assert await pool.fetchval(
+        "SELECT count(*) FROM media_disk_files WHERE path LIKE 'branding/%'"
+    ) == 0
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "bob", "profile-password")
+    assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 403
+    assert (await http_client.delete(profile, headers=csrf)).status_code == 403
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "moderator", "moderator-password")
+    assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 403
+    assert (await http_client.delete(profile, headers=csrf)).status_code == 422
+    assert (await http_client.delete(public, headers=csrf)).status_code == 403
+    removed = await http_client.delete(profile + "?reason=violation", headers=csrf)
+    assert removed.status_code == 204
+    assert (await http_client.get(second)).status_code == 404
+    assert await pool.fetchval(
+        "SELECT reason FROM moderation_log WHERE action='delete_board_banner' "
+        "ORDER BY id DESC LIMIT 1"
+    ) == "violation"
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "admin", "admin-password")
+    assert (await http_client.put(profile, headers=csrf, content=data)).status_code == 403
+    assert (await http_client.put(public, headers=csrf, content=data)).status_code == 204
+    public_url = (await http_client.get(public)).json()["url"]
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "owner", "owner-password")
+    logo = "/api/v1/admin/site/branding/logo"
+    assert (await http_client.put(logo, headers=csrf, content=data)).status_code == 204
+    assert (await http_client.get(public_url)).status_code == 200
+    assert (await http_client.delete(logo, headers=csrf)).status_code == 204
+    assert (await http_client.get(public_url)).status_code == 200
+    quota = app.state.media_quota
+    app.state.media_quota = None
+    try:
+        assert (await http_client.put(public, headers=csrf, content=data)).status_code == 503
+    finally:
+        app.state.media_quota = quota
+    await pool.execute("UPDATE boards SET is_active=false WHERE slug='public'")
+    assert (await http_client.get(public)).status_code == 404
+    assert (await http_client.get(public_url)).status_code == 404
+    await pool.execute("UPDATE boards SET is_active=true WHERE slug='public'")
+    assert (await http_client.delete(public, headers=csrf)).status_code == 204
+    assert (await http_client.get(public_url)).status_code == 404
+    await app.state.redis_client.set("spam:media_upload:public:127.0.0.1", 20, ex=60)
+    assert (await http_client.put(public, headers=csrf, content=data)).status_code == 429
+
+
+@pytest.mark.anyio
+async def test_branding_lifecycle(
+    http_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.branding import BrandingFiles
+
+    data = BytesIO()
+    Image.new("RGBA", (40, 20), (10, 20, 30, 120)).save(data, format="PNG")
+    png = data.getvalue()
+    root = "/api/v1/admin/site/branding/"
+    csrf = await login(http_client, "owner", "owner-password")
+    assert (await http_client.put(root+"logo", content=png)).status_code == 403
+    old_settings = (await http_client.get("/api/v1/admin/settings")).json()
+    response = await http_client.put(
+        root+"logo", headers={**csrf, "Content-Type": "text/html"}, content=png
+    )
+    assert response.status_code == 204
+    public = (await http_client.get("/api/v1/site/settings")).json()
+    first = public["logo_url"]
+    assert first.startswith("/api/v1/site/branding/")
+    assert "branding/" not in json.dumps(public["appearance"])
+    delivered = await http_client.get(first)
+    assert delivered.headers["content-type"] == "image/png"
+    assert delivered.headers["x-content-type-options"] == "nosniff"
+    assert delivered.headers["cache-control"] == "no-store"
+    assert Image.open(BytesIO(delivered.content)).size == (40, 20)
+    assert (await http_client.get("/branding/"+first.rsplit("/", 1)[1])).status_code == 404
+    response = await http_client.put("/api/v1/admin/settings", headers=csrf, json=old_settings)
+    assert response.status_code == 200
+    assert (await http_client.get("/api/v1/site/settings")).json()["logo_url"] == first
+    for payload, status in [(b"<svg/>", 422), (b"x"*(2*1024*1024+1), 413)]:
+        response = await http_client.put(root+"logo", headers=csrf, content=payload)
+        assert response.status_code == status
+        assert (await http_client.get(first)).status_code == 200
+    with monkeypatch.context() as context:
+        def fail(*args: object) -> None:
+            raise OSError("disk unavailable")
+        context.setattr(BrandingFiles, "write", fail)
+        assert (await http_client.put(root+"logo", headers=csrf, content=png)).status_code == 503
+    assert (await http_client.get(first)).status_code == 200
+    with monkeypatch.context() as context:
+        async def fail_audit(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("audit unavailable")
+        context.setattr(UsersRepository, "log_moderation_in_transaction", fail_audit)
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            await http_client.put(root+"logo", headers=csrf, content=png)
+    assert (await http_client.get(first)).status_code == 200
+    assert (await http_client.put(root+"logo", headers=csrf, content=png)).status_code == 204
+    second = (await http_client.get("/api/v1/site/settings")).json()["logo_url"]
+    assert first != second and (await http_client.get(first)).status_code == 404
+    assert (await http_client.put(root+"favicon", headers=csrf, content=png)).status_code == 204
+    await inventory_media_storage(app.state.media_quota, reconcile=True)
+    assert await app.state.postgres_pool.fetchval(
+        "SELECT count(*) FROM media_disk_files WHERE path LIKE 'branding/%'"
+    ) == 0
+    response = await http_client.put(root+"favicon", headers=csrf, content=b"x"*(512*1024+1))
+    assert response.status_code == 413
+    results = await asyncio.gather(
+        http_client.put(root+"logo", headers=csrf, content=png),
+        http_client.delete(root+"logo", headers=csrf),
+    )
+    assert all(result.status_code == 204 for result in results)
+    final = (await http_client.get("/api/v1/site/settings")).json()
+    if final["logo_url"]:
+        assert (await http_client.get(final["logo_url"])).status_code == 200
+    for kind in ("logo", "favicon"):
+        assert (await http_client.delete(root+kind, headers=csrf)).status_code == 204
+    assert list((app.state.media_storage_root / "branding").iterdir()) == []
+    assert await app.state.postgres_pool.fetchval(
+        "SELECT count(*) FROM moderation_log WHERE action IN ('replace_branding','delete_branding')"
+    ) >= 7
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "moderator", "moderator-password")
+    assert (await http_client.put(root+"logo", headers=csrf, content=png)).status_code == 403
+    assert (await http_client.delete(root+"logo", headers=csrf)).status_code == 403
+    for role in ("admin", "user"):
+        await UsersRepository(app.state.postgres_pool).create_user(
+            role, hash_password("test-password"), role
+        )
+        await http_client.post("/api/v1/auth/logout", headers=csrf)
+        csrf = await login(http_client, role, "test-password")
+        assert (await http_client.put(root+"logo", headers=csrf, content=png)).status_code == 403
+        assert (await http_client.delete(root+"logo", headers=csrf)).status_code == 403
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    assert (await http_client.put(root+"logo", headers=csrf, content=png)).status_code in (401, 403)
+
+
+@pytest.mark.anyio
+async def test_statistics_http_permissions_and_legacy_settings(
+    http_client: AsyncClient, monkeypatch,
+):
+    pool = app.state.postgres_pool
+    await pool.execute("INSERT INTO boards (slug,title) VALUES ('metrics','Metrics')")
+    users = UsersRepository(pool)
+    for role in ("admin", "user"):
+        user = await users.create_user(role, hash_password("stats-password"), role)
+        if role == "user":
+            await pool.execute(
+                "INSERT INTO boards (slug,title,board_type,owner_user_id) "
+                "VALUES ('personal','Personal','profile',$1)", user.id,
+            )
+    csrf = await login(http_client, "owner", "owner-password")
+    endpoint = "/api/v1/admin/boards/metrics/statistics"
+    assert (await http_client.patch(endpoint, json={"activity_window_hours": 1})).status_code == 403
+    assert (await http_client.patch(
+        endpoint, headers=csrf, json={"activity_window_hours": 1}
+    )).status_code == 200
+    assert (await http_client.get("/api/v1/boards/metrics/statistics")).json()["window_hours"] == 1
+    await pool.execute(
+        "UPDATE site_settings SET value='{\"activity_window_hours\":17,\"show_historical\":false,"
+        "\"show_speed\":false}'::jsonb WHERE key='statistics'"
+    )
+    settings = (await http_client.get("/api/v1/admin/settings")).json()
+    assert settings["statistics"]["activity_window_hours"] == 17
+    settings["statistics"] = {"activity_window_hours": 17}
+    settings["site"]["description"] = "Unrelated"
+    assert (await http_client.put(
+        "/api/v1/admin/settings", headers=csrf, json=settings
+    )).status_code == 200
+    result = (await http_client.get("/api/v1/site/statistics")).json()
+    assert (await http_client.get(
+        "/api/v1/site/statistics"
+    )).headers["cache-control"] == "no-store"
+    assert result["window_hours"] == 17 and result["historical_posts"] is None
+    assert result["posts_per_hour"] is None and result["activity_posts"] == 0
+    for name in ("admin", "moderator", "user"):
+        await http_client.post("/api/v1/auth/logout", headers=csrf)
+        csrf = await login(http_client, name, "moderator-password" if name == "moderator"
+                           else "stats-password")
+        response = await http_client.patch(endpoint, headers=csrf, json={"show_speed": True})
+        status = response.status_code
+        assert status == (200 if name == "admin" else 403)
+        profile = "/api/v1/profiles/personal/statistics/settings"
+        assert (await http_client.patch(
+            profile, headers=csrf, json={"activity_window_hours": 168}
+        )).status_code == 200
+        assert (await http_client.get(
+            "/api/v1/profiles/personal/statistics"
+        )).json()["window_hours"] == 168
+    other = await users.create_user("other", hash_password("stats-password"), "user")
+    assert other.id
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "other", "stats-password")
+    assert (await http_client.patch(
+        "/api/v1/profiles/personal/statistics/settings", headers=csrf,
+        json={"show_historical": True},
+    )).status_code == 403
+    monkeypatch.setattr(app.state, "redis_client", None)
+    assert (await http_client.get("/api/v1/site/statistics")).status_code == 200
+    assert (await http_client.get("/api/v1/boards/personal/statistics")).status_code == 404
+    assert (await http_client.get("/api/v1/profiles/metrics/statistics")).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_popular_http_settings(http_client: AsyncClient):
+    guest = await http_client.get("/api/v1/site/popular")
+    assert guest.status_code == 200 and guest.json()["items"] == []
+    assert guest.headers["cache-control"] == "no-store"
+    csrf = await login(http_client, "owner", "owner-password")
+    endpoint = "/api/v1/admin/settings"
+    settings = (await http_client.get(endpoint)).json()
+    period = settings["statistics"]
+    settings["popular"] = {"enabled": False, "limit": 2}
+    assert (await http_client.put(endpoint, json=settings)).status_code == 403
+    assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 200
+    assert (await http_client.get("/api/v1/site/popular")).json()["enabled"] is False
+    public = (await http_client.get("/api/v1/site/settings")).json()
+    assert not public["popular_enabled"] and public["popular_limit"] == 2
+    del settings["popular"]
+    saved = (await http_client.put(endpoint, headers=csrf, json=settings)).json()
+    assert saved["popular"] == {"enabled": False, "limit": 2}
+    assert saved["statistics"] == period
+    settings["popular"] = {"enabled": True, "limit": 21}
+    assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 422
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "moderator", "moderator-password")
+    assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 403
+
+
+@pytest.mark.anyio
+async def test_categories_owner_public_and_audit(http_client: AsyncClient) -> None:
+    pool = app.state.postgres_pool
+    users = UsersRepository(pool)
+    await users.create_user("admin", hash_password("admin-password"), "admin")
+    ordinary = await users.create_user("ordinary", hash_password("ordinary-password"), "user")
+    await pool.execute(
+        "INSERT INTO boards (slug, title, board_type, owner_user_id) "
+        "VALUES ('ordinary', 'Personal', 'profile', $1)", ordinary.id,
+    )
+    await pool.execute(
+        "INSERT INTO boards (slug, title, position) VALUES "
+        "('cat-b', 'B', 1), ('cat-a', 'A', 1)"
+    )
+    csrf = await login(http_client, "owner", "owner-password")
+    root = "/api/v1/admin/categories"
+    assert (await http_client.post(root, json={"title": "No CSRF"})).status_code == 403
+    one = await http_client.post(root, headers=csrf, json={"title": "One", "position": 2})
+    two = await http_client.post(root, headers=csrf, json={"title": "Two", "position": 2})
+    assert one.status_code == two.status_code == 200
+    first, second = one.json()["id"], two.json()["id"]
+    assert (await http_client.put(f"{root}/{first}", json={"title": "No CSRF"})).status_code == 403
+    assert (await http_client.delete(f"{root}/{first}")).status_code == 403
+    assert (await http_client.put("/api/v1/admin/boards/cat-a/category",
+                                  json={"category_id": first})).status_code == 403
+    assert (await http_client.put("/api/v1/admin/boards/ordinary/category", headers=csrf,
+                                  json={"category_id": first})).status_code == 404
+    with pytest.raises(asyncpg.CheckViolationError):
+        await pool.execute("UPDATE boards SET category_id=$1 WHERE slug='ordinary'", first)
+    assert (await http_client.put(f"{root}/{second}", headers=csrf,
+                                  json={"title": "Changed", "position": 2})).status_code == 200
+    public = await http_client.get("/api/v1/categories")
+    assert public.json() == [{"id": first, "title": "One"},
+                             {"id": second, "title": "Changed"}]
+    for slug in ("cat-b", "cat-a"):
+        result = await http_client.put(f"/api/v1/admin/boards/{slug}/category", headers=csrf,
+                                       json={"category_id": first})
+        assert result.status_code == 204
+    items = (await http_client.get("/api/v1/boards")).json()["items"]
+    selected = [item for item in items if item["slug"] in ("cat-b", "cat-a")]
+    assert all(item["slug"] != "ordinary" for item in items)
+    assert [item["slug"] for item in selected] == ["cat-b", "cat-a"]
+    assert all(item["category_id"] == first and item["canonical_url"] for item in selected)
+    assignment = "/api/v1/admin/boards/cat-a/category"
+    assert (await http_client.put(
+        assignment, headers=csrf, json={"category_id": None}
+    )).status_code == 204
+    assert (await http_client.put(
+        assignment, headers=csrf, json={"category_id": first}
+    )).status_code == 204
+    assert (await http_client.delete(f"{root}/{first}", headers=csrf)).status_code == 204
+    assert await pool.fetchval(
+        "SELECT count(*) FROM boards WHERE slug LIKE 'cat-%' AND category_id IS NULL"
+    ) == 2
+    assert await pool.fetchval("SELECT count(*) FROM moderation_log WHERE action IN "
+                               "('create_category','update_category','delete_category',"
+                               "'assign_board_category')") == 8
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    csrf = await login(http_client, "moderator", "moderator-password")
+    assert (await http_client.post(root, headers=csrf, json={"title": "Denied"})).status_code == 403
+    assert (await http_client.put("/api/v1/admin/boards/cat-a/category", headers=csrf,
+                                  json={"category_id": second})).status_code == 403
+    for role in ("admin", "ordinary"):
+        await http_client.post("/api/v1/auth/logout", headers=csrf)
+        csrf = await login(http_client, role, f"{role}-password")
+        response = await http_client.post(root, headers=csrf, json={"title": "Denied"})
+        assert response.status_code == 403
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    assert (await http_client.get(root)).status_code in (401, 403)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("http_client", [29], indirect=True)
+async def test_category_migration_from_029(
+    http_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import scripts.migrate as migrate
+
+    pool = app.state.postgres_pool
+    await pool.execute("INSERT INTO boards (slug, title) VALUES ('preserved', 'Preserved')")
+    thread_id = await pool.fetchval(
+        "INSERT INTO threads (board_id, thread_number, subject) "
+        "SELECT id, 1, 'Preserved thread' FROM boards WHERE slug='preserved' RETURNING id"
+    )
+    await pool.execute(
+        "INSERT INTO posts (thread_id, body) VALUES ($1, 'Preserved post')", thread_id
+    )
+    users_before = await pool.fetchval("SELECT count(*) FROM users")
+    settings_before = await pool.fetchval("SELECT count(*) FROM site_settings")
+    schema = await pool.fetchval("SELECT current_schema()")
+    await pool.execute(
+        "CREATE TABLE schema_migrations (migration_id text PRIMARY KEY, checksum text NOT NULL, "
+        "applied_at timestamptz NOT NULL DEFAULT now())"
+    )
+    for path in migrate.get_migration_files():
+        if path.name.startswith("030_"):
+            break
+        await pool.execute("INSERT INTO schema_migrations (migration_id, checksum) VALUES ($1, $2)",
+                           path.stem, migrate.get_checksum(path))
+    connect = asyncpg.connect
+
+    async def connect_schema(*args: object, **kwargs: object) -> asyncpg.Connection:
+        connection = await connect(*args, **kwargs)
+        await connection.execute(f'SET search_path TO "{schema}"')
+        return connection
+
+    monkeypatch.setattr(migrate, "get_settings", lambda: SimpleNamespace(
+        database_url=os.environ["TEST_DATABASE_URL"]
+    ))
+    monkeypatch.setattr(migrate.asyncpg, "connect", connect_schema)
+    await migrate.run_migrations()
+    await migrate.run_migrations()
+    assert await pool.fetchval("SELECT category_id FROM boards WHERE slug='preserved'") is None
+    assert await pool.fetchval("SELECT title FROM boards WHERE slug='preserved'") == "Preserved"
+    assert await pool.fetchval(
+        "SELECT count(*) FROM schema_migrations"
+    ) == len(migrate.get_migration_files())
+    assert await pool.fetchval(
+        "SELECT body FROM posts WHERE thread_id=$1", thread_id
+    ) == "Preserved post"
+    assert await pool.fetchval("SELECT count(*) FROM users") == users_before
+    assert await pool.fetchval("SELECT count(*) FROM site_settings") == settings_before
+
+    fresh_schema = f"test_{uuid.uuid4().hex}"
+    await pool.execute(f'CREATE SCHEMA "{fresh_schema}"')
+    try:
+        schema = fresh_schema
+        await migrate.run_migrations()
+        await migrate.run_migrations()
+        assert await pool.fetchval(
+            f'SELECT count(*) FROM "{fresh_schema}".schema_migrations'
+        ) == len(migrate.get_migration_files())
+        assert await pool.fetchval(f'SELECT count(*) FROM "{fresh_schema}".board_categories') == 0
+    finally:
+        await pool.execute(f'DROP SCHEMA "{fresh_schema}" CASCADE')
+
+
+@pytest.mark.anyio
+async def test_frontend_publication_receipts_author_and_consent(http_client: AsyncClient) -> None:
+    """повтор не создаёт дубль, авторство задаётся сервером, согласие сохраняется"""
+
+    registration = await http_client.post("/api/v1/auth/register", json={
+        "handle": "publish", "password": "profile-password", "privacy_notice_version": "draft-v1",
+    })
+    assert registration.status_code == 201, registration.text
+    pool = app.state.postgres_pool
+    user = await pool.fetchrow(
+        "SELECT privacy_notice_version, privacy_accepted_at FROM users WHERE login = 'publish'"
+    )
+    assert user["privacy_notice_version"] == "draft-v1" and user["privacy_accepted_at"]
+    await pool.execute("UPDATE boards SET title = 'Имя из профиля' WHERE slug = 'publish'")
+    csrf = await login(http_client, "publish", "profile-password")
+    key = str(uuid.uuid4())
+    endpoint = "/api/v1/boards/publish/threads"
+    draft = {
+        "body": "[spoiler]скрытый текст[/spoiler][b]Открытие[/b]\n> цитата",
+        "author_mode": "profile", "author_name": "подмена", "publication_key": key,
+    }
+    assert (await http_client.post(endpoint, json=draft)).status_code == 403
+    wrong_actor = await http_client.post(endpoint, json={**draft, "expected_actor_id": None},
+                                         headers=csrf)
+    assert wrong_actor.json()["detail"]["code"] == "publication_session_changed"
+    created = await http_client.post(endpoint, json=draft, headers=csrf)
+    assert created.status_code == 201, created.text
+    assert created.json()["thread"]["subject"] == "Открытие цитата"
+    assert (await http_client.post(endpoint, json=draft, headers=csrf)).status_code == 409
+    receipt_url = "/api/v1/posts/publication-status"
+    secret = {"X-Publication-Key": key}
+    receipt = await http_client.get(receipt_url, headers=secret)
+    assert receipt.status_code == 200
+    op_id = receipt.json()["post_id"]
+    thread_id = receipt.json()["thread_id"]
+    op = (await http_client.get(f"/api/v1/posts/{op_id}")).json()
+    assert op["author_profile_url"] == "/@publish" and op["author_name"] == "Имя из профиля"
+    reply = await http_client.post(f"/api/v1/threads/{thread_id}/posts", headers=csrf, json={
+        "body": f">>{op_id} [code]>>999[/code]", "author_mode": "anonymous",
+        "author_name": "подмена", "publication_key": str(uuid.uuid4()),
+    })
+    assert reply.status_code == 200, reply.text
+    post = (await http_client.get(f"/api/v1/posts/{reply.json()['id']}")).json()
+    assert post["author_profile_url"] is None
+    assert post["author_name"] == app.state.site_settings.localization.anonymous_name
+    assert post["reference_ids"] == [op_id] and "author_user_id" not in post
+    deleted = await http_client.request(
+        "DELETE", f"/api/v1/posts/{post['id']}", headers=csrf, json={}
+    )
+    assert deleted.status_code == 204
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    assert (await http_client.get(receipt_url, headers=secret)).status_code == 404
+    await pool.execute("INSERT INTO boards (slug, title) VALUES ('guest', 'Guest')")
+    guest_key = str(uuid.uuid4())
+    guest_url = "/api/v1/boards/guest/threads"
+    guest_draft = {
+        "body": "анонимный тред", "author_mode": "anonymous",
+        "publication_key": guest_key, "deletion_password": "guest-delete",
+        "expected_actor_id": None,
+    }
+    invalid = await http_client.post(guest_url, json={**guest_draft, "body": ""})
+    assert invalid.status_code == 422 and "guest-delete" not in invalid.text
+    guest = await http_client.post(guest_url, json=guest_draft)
+    assert guest.status_code == 201, guest.text
+    guest_path = guest.json()["thread"]["canonical_url"]
+    assert guest_path.startswith("/guest/")
+    assert guest.json()["posts"][0]["thread_canonical_url"] == guest_path
+    guest_receipt = await http_client.get(receipt_url, headers={"X-Publication-Key": guest_key})
+    assert guest_receipt.json()["post_id"] == guest.json()["posts"][0]["id"]
+    guest_removed = await http_client.request(
+        "DELETE", f"/api/v1/threads/{guest.json()['thread']['id']}",
+        json={"deletion_password": "guest-delete"},
+    )
+    assert guest_removed.status_code == 204
+    assert (await http_client.post(guest_url, json=guest_draft)).status_code == 409
+    histories = await pool.fetch(
+        "SELECT b.slug,h.published_posts,h.created_threads FROM board_publication_history h "
+        "JOIN boards b ON b.id=h.board_id WHERE b.slug IN ('publish','guest') ORDER BY b.slug"
+    )
+    assert [tuple(row) for row in histories] == [("guest", 1, 1), ("publish", 2, 1)]
+
+
+@pytest.mark.anyio
+async def test_thread_limit_default_migration_preserves_other_values(
+    http_client: AsyncClient,
+) -> None:
+    """миграция сохраняет существующие ограничения"""
+
+    pool = app.state.postgres_pool
+    migration = (PROJECT_ROOT / "migrations/029_thread_rate_default.sql").read_text()
+    for previous, expected in ((3, 3), (7, 7), (0, 0), (10, 10)):
+        await pool.execute(
+            "UPDATE site_settings SET value = "
+            "jsonb_set(value, '{max_threads_per_board_day}', $1::jsonb) "
+            "WHERE key = 'thread'", str(previous),
+        )
+        await pool.execute(migration)
+        result = await pool.fetchval(
+            "SELECT (value->>'max_threads_per_board_day')::int "
+            "FROM site_settings WHERE key = 'thread'"
+        )
+        assert result == expected
+
+
+@pytest.mark.anyio
+async def test_failed_publication_consumes_limit_and_reports_remaining_time(
+    http_client: AsyncClient,
+) -> None:
+    """ошибка после проверки расходует попытку и лимит сообщает время ожидания"""
+
+    await app.state.postgres_pool.execute(
+        "INSERT INTO boards (slug, title) VALUES ('rate', 'Rate')"
+    )
+    app.state.site_settings.thread.max_threads_per_board_day = 1
+    url = "/api/v1/boards/rate/threads"
+    draft = {"body": "x" * 10001, "deletion_password": "guest-delete"}
+    assert (await http_client.post(url, json=draft)).status_code == 422
+    blocked = await http_client.post(url, json={**draft, "body": "допустимый текст"})
+    assert blocked.status_code == 429
+    assert 0 < int(blocked.headers["retry-after"]) <= 86400
+
+
+@pytest.mark.anyio
+async def test_attachment_limit_inherits_and_respects_board_override(
+    http_client: AsyncClient,
+) -> None:
+    """форма получает тот же лимит, что и claim"""
+
+    pool = app.state.postgres_pool
+    await pool.execute("INSERT INTO boards (slug, title) VALUES ('limits', 'Limits')")
+    url = "/api/v1/boards/limits"
+    inherited = await http_client.get(f"{url}/attachment-limit")
+    assert inherited.json() == {
+        "max_attachments": app.state.site_settings.media.max_attachments_per_post,
+    }
+    await pool.execute(
+        "UPDATE boards SET media_overrides = $1 WHERE slug = 'limits'",
+        '{"max_attachments_per_post": 2}',
+    )
+    assert (await http_client.get(f"{url}/attachment-limit")).json() == {"max_attachments": 2}
+    assert (await http_client.post(f"{url}/posting-claims")).json()["max_attachments"] == 2
+    assert (await http_client.get("/api/v1/boards/missing/attachment-limit")).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_frontend_claim_status_is_private_and_tracks_processing(
+    http_client: AsyncClient,
+) -> None:
+    """статус ограничен доской и сессией и не показывает пути"""
+
+    await register(http_client, "attachments")
+    csrf = await login(http_client, "attachments", "profile-password")
+    root = "/api/v1/boards/attachments"
+    claim = await http_client.post(f"{root}/posting-claims")
+    secret = {"X-Posting-Claim": claim.json()["token"]}
+    status = f"{root}/posting-claims/status"
+    assert (await http_client.get(status, headers=secret)).json() == []
+    upload = await http_client.post(f"{root}/media", data={
+        "posting_claim_token": claim.json()["token"],
+    }, files={"file": ("image.png", image_bytes("PNG"), "image/png")})
+    assert upload.status_code == 201, upload.text
+    media_id = upload.json()["id"]
+    found = await http_client.get(status, headers=secret)
+    assert found.json() == [{"id": media_id, "processing_state": "queued"}]
+    assert found.headers["cache-control"] == "no-store"
+    await app.state.postgres_pool.execute(
+        "UPDATE media SET processing_state = 'failed' WHERE id = $1", media_id
+    )
+    assert (await http_client.get(status, headers=secret)).json()[0]["processing_state"] == "failed"
+    ready_claim = (await http_client.post(f"{root}/posting-claims")).json()["token"]
+    ready = await upload_ready_image(http_client, "attachments", ready_claim)
+    ready_headers = {"X-Posting-Claim": ready_claim}
+    assert (await http_client.get(status, headers=ready_headers)).json() == [
+        {"id": ready, "processing_state": "ready"},
+    ]
+    published = await http_client.post(f"{root}/threads", headers=csrf, json={
+        "body": "медиа", "publication_key": str(uuid.uuid4()),
+        "posting_claim_token": ready_claim, "media_ids": [ready],
+    })
+    assert published.status_code == 201, published.text
+    assert published.json()["thread"]["canonical_url"].startswith("/@attachments/")
+    assert published.json()["posts"][0]["media"][0]["preview_url"]
+    assert (await http_client.get(status, headers=ready_headers)).status_code == 404
+    assert (await http_client.post("/api/v1/auth/logout", headers=csrf)).status_code == 204
+    assert (await http_client.get(status, headers=secret)).status_code == 404
+
+
 WS_ORIGIN = "https://board.test"
+
+
+@pytest.mark.anyio
+async def test_public_feed_keyset_sorts_previews_and_resolves_urls(
+    http_client: AsyncClient,
+) -> None:
+    """выдать полный предпросмотр с устойчивым порядком в каждом режиме"""
+
+    pool = app.state.postgres_pool
+    board = await pool.fetchval(
+        "INSERT INTO boards (slug, title) VALUES ('read', 'Read') RETURNING id"
+    )
+    repository = ThreadsRepository(pool)
+    threads = [
+        await repository.create_thread(board_id=board, subject=label, author_name=None, body=label)
+        for label in ("sticky", "old", "new", "tie", "archived")
+    ]
+    sticky, old, new, tie, archived = [result.thread.id for result in threads]
+    await pool.execute("UPDATE threads SET is_sticky = TRUE WHERE id = $1", sticky)
+    await pool.execute("UPDATE threads SET is_archived = TRUE WHERE id = $1", archived)
+    replies = [
+        (await repository.create_post(
+            thread_id=old, author_name=None, body=str(i), reference_ids=[]
+        )).post.id
+        for i in range(6)
+    ]
+    await pool.execute("UPDATE posts SET is_hidden = TRUE WHERE id = $1", replies[-2])
+    await repository.create_post(thread_id=new, author_name=None, body="rank", reference_ids=[])
+    await pool.execute(
+        "UPDATE threads SET created_at = now(), bumped_at = now() WHERE id = ANY($1::bigint[])",
+        [new, tie],
+    )
+    await pool.execute("UPDATE threads SET bumped_at = now() + interval '1 day' WHERE id = $1", old)
+
+    threads_path = "/api/v1/boards/read/threads"
+    feed = "/api/v1/boards/read/feed"
+    for sort, expected in [
+        ("activity", [sticky, old, tie, new]),
+        ("created", [sticky, tie, new, old]),
+        ("replies", [sticky, old, new, tie]),
+    ]:
+        items = []
+        params = {"limit": 1, "sort": sort}
+        for _ in expected:
+            response = await http_client.get(feed, params=params)
+            assert response.status_code == 200, response.text
+            page = response.json()
+            items.extend(page["items"])
+            params["cursor"] = page["next_cursor"]
+        assert page["next_cursor"] is None
+        assert [item["id"] for item in items] == expected
+        preview = next(item for item in items if item["id"] == old)
+        assert preview["op"]["id"] == threads[1].post.id
+        assert preview["reply_count"] == 5
+        assert [post["id"] for post in preview["replies"]] == [replies[i] for i in (2, 3, 5)]
+
+    cursor = (await http_client.get(feed, params={"limit": 1})).json()["next_cursor"]
+    wrong_sort = await http_client.get(feed, params={"cursor": cursor, "sort": "created"})
+    assert wrong_sort.status_code == 422
+    assert (await http_client.get(feed, params={"sort": "unknown"})).status_code == 422
+    legacy = (await http_client.get(threads_path, params={"limit": 1})).json()
+    assert set(legacy["items"][0]) == {"id", "subject", "is_sticky", "bumped_at", "canonical_url"}
+    assert legacy["items"][0]["id"] == sticky
+    legacy_more = await http_client.get(threads_path, params={"cursor": legacy["next_cursor"]})
+    assert [item["id"] for item in legacy_more.json()["items"]] == [old, tie, new]
+    wrong_source = await http_client.get(feed, params={"cursor": legacy["next_cursor"]})
+    assert wrong_source.status_code == 422
+    resolved = await http_client.get(f"{threads_path}/2")
+    assert resolved.status_code == 200
+    assert resolved.json()["canonical_url"] == "/read/2"
+    assert resolved.json()["id"] == old
+    assert (await http_client.get(f"{threads_path}/5")).json()["is_archived"] is True
+    assert (await http_client.get("/api/v1/profiles/read/threads/2")).status_code == 404
+    await pool.execute("UPDATE posts SET is_hidden = TRUE WHERE id = $1", threads[1].post.id)
+    thread = (await http_client.get(f"/api/v1/threads/{old}?limit=2")).json()
+    assert thread["op"] is None
+    older = await http_client.get(
+        f"/api/v1/threads/{old}", params={"cursor": thread["next_cursor"]}
+    )
+    assert [post["id"] for post in older.json()["replies"]] == replies[:3]
+    preview = (await http_client.get(feed)).json()["items"][1]
+    assert preview["op"] is None
+    assert preview["reply_count"] == 5
+
+
+@pytest.mark.anyio
+async def test_public_post_and_links_follow_visibility_without_author_identity(
+    http_client: AsyncClient,
+) -> None:
+    """отфильтровать скрытые связи в обе стороны и сохранить приватность автора"""
+
+    await register(http_client, "reader", "reader-password")
+    await login(http_client, "reader", "reader-password")
+    pool = app.state.postgres_pool
+    profile_board = await pool.fetchval("SELECT id FROM boards WHERE slug = 'reader'")
+    public_board = await pool.fetchval(
+        "INSERT INTO boards (slug, title) VALUES ('cross', 'Cross') RETURNING id"
+    )
+    repository = ThreadsRepository(pool)
+    public = await repository.create_thread(
+        board_id=public_board, subject="cross", author_name=None, body="cross",
+    )
+    created = await http_client.post("/api/v1/boards/reader/threads", json={"body": "profile op"})
+    assert created.status_code == 201, created.text
+    post_keys = {"id", "author_name", "body", "created_at", "thread_canonical_url", "media"}
+    assert set(created.json()["posts"][0]) == post_keys
+    thread_id = created.json()["thread"]["id"]
+    op_id = created.json()["posts"][0]["id"]
+    reply_ids = []
+    for _ in range(7):
+        response = await http_client.post(
+            f"/api/v1/threads/{thread_id}/posts",
+            json={"body": f">>{op_id} >>{public.post.id} >>{op_id}"},
+        )
+        assert response.status_code == 200, response.text
+        assert set(response.json()) == post_keys
+        reply_ids.append(response.json()["id"])
+    await pool.execute("UPDATE posts SET is_hidden = TRUE WHERE id = $1", reply_ids[1])
+    cross_response = await http_client.post(
+        f"/api/v1/threads/{public.thread.id}/posts", json={"body": f">>{op_id}"}
+    )
+    assert cross_response.status_code == 200
+    cross_id = cross_response.json()["id"]
+    cross_thread = await http_client.get("/api/v1/boards/cross/threads/1")
+    assert cross_thread.json()["id"] == public.thread.id != thread_id
+    await pool.execute("UPDATE boards SET is_active = FALSE WHERE id = $1", public_board)
+    post_url = f"/api/v1/posts/{op_id}"
+    with_session = await http_client.get(post_url)
+    http_client.cookies.clear()
+
+    profile = "/api/v1/profiles/reader/threads"
+    result = await http_client.get(f"{profile}/1")
+    assert result.status_code == 200
+    assert result.json()["canonical_url"] == "/@reader/1"
+    assert result.json()["id"] == thread_id
+    assert (await http_client.get("/api/v1/boards/reader/threads/1")).status_code == 404
+    assert (await http_client.get("/api/v1/boards/reader/feed")).status_code == 404
+    feed = (await http_client.get(profile)).json()
+    assert feed["items"][0]["op"]["id"] == op_id
+    assert (await http_client.get("/api/v1/profiles/cross/threads")).status_code == 404
+
+    post = (await http_client.get(post_url)).json()
+    assert post == with_session.json()
+    visible = [reply_ids[0], *reply_ids[2:]]
+    assert post["is_op"] is True
+    assert post["backlink_count"] == len(visible)
+    assert post["backlink_ids"] == visible[:5]
+    assert post["thread_canonical_url"] == "/@reader/1"
+    assert post["author_name"] == app.state.site_settings.localization.anonymous_name
+    assert {"author_user_id", "profile_url", "deletion_password_hash"}.isdisjoint(post)
+    more = await http_client.get(
+        f"{post_url}/backlinks", params={"cursor": post["next_backlink_cursor"]}
+    )
+    assert more.json() == {"items": visible[5:], "next_cursor": None}
+    wrong = await http_client.get(
+        f"/api/v1/posts/{visible[0]}/backlinks", params={"cursor": post["next_backlink_cursor"]}
+    )
+    assert wrong.status_code == 422
+    reply = (await http_client.get(f"/api/v1/posts/{visible[0]}")).json()
+    assert reply["reference_ids"] == [op_id]
+    assert reply["is_op"] is False
+    assert reply["author_name"] == post["author_name"]
+    assert (await http_client.get(f"/api/v1/posts/{reply_ids[1]}")).status_code == 404
+    assert (await http_client.get(f"/api/v1/posts/{cross_id}")).status_code == 404
+    await pool.execute("DELETE FROM posts WHERE id = $1", visible[-1])
+    assert (await http_client.get(f"/api/v1/posts/{visible[-1]}")).status_code == 404
+    assert (await http_client.get(post_url)).json()["backlink_count"] == len(visible) - 1
+    await pool.execute("UPDATE threads SET is_hidden = TRUE WHERE id = $1", thread_id)
+    for url in (post_url, f"{post_url}/backlinks", f"{profile}/1"):
+        assert (await http_client.get(url)).status_code == 404
+    assert (await http_client.get(profile)).json()["items"] == []
+    await pool.execute("UPDATE boards SET is_active = FALSE WHERE id = $1", profile_board)
+    assert (await http_client.get(profile)).status_code == 404
 
 
 @asynccontextmanager
@@ -1094,6 +1959,9 @@ async def test_admin_appearance_write_preserves_legacy_settings(http_client: Asy
     current.active_theme = "legacy"
     current.logo_path = "originals/logo.png"
     current.style_vars = {"--legacy-color": "blue"}
+    await app.state.postgres_pool.execute(
+        "UPDATE site_settings SET value=$1::jsonb WHERE key='appearance'", current.model_dump_json()
+    )
 
     csrf = await login(http_client, "owner", "owner-password")
     settings = (await http_client.get(endpoint)).json()
@@ -1130,6 +1998,172 @@ async def test_admin_appearance_write_preserves_legacy_settings(http_client: Asy
     csrf = await login(http_client, "moderator", "moderator-password")
     assert (await http_client.get(endpoint)).status_code == 403
     assert (await http_client.put(endpoint, headers=csrf, json=settings)).status_code == 403
+
+
+@pytest.mark.anyio
+async def test_public_appearance_reads_current_database(http_client: AsyncClient) -> None:
+    await app.state.postgres_pool.execute(
+        "UPDATE site_settings SET value='{\"active_theme\":\"light\",\"style_vars\":"
+        "{\"--accent-color\":\"#112233\",\"--unknown\":\"url(evil)\"}}'::jsonb "
+        "WHERE key='appearance'"
+    )
+    appearance = (await http_client.get("/api/v1/site/settings")).json()["appearance"]
+    assert appearance == {"active_theme": "light", "style_vars": {"--accent-color": "#112233"}}
+
+
+@pytest.mark.anyio
+async def test_hidden_threads_and_profile_audit_rollback(
+    http_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await register(http_client, "alice")
+    await register(http_client, "bob")
+    csrf = await login(http_client, "alice", "profile-password")
+    created = await http_client.post("/api/v1/boards/alice/threads", json={"body": "op"})
+    thread_id = created.json()["thread"]["id"]
+    thread_path = f"/api/v1/profiles/alice/threads/{thread_id}"
+    listing = "/api/v1/profiles/alice/hidden-threads"
+    assert (await http_client.patch(
+        thread_path, headers=csrf, json={"is_hidden": True},
+    )).status_code == 200
+    assert [item["id"] for item in (await http_client.get(listing)).json()] == [thread_id]
+    newer = await http_client.post("/api/v1/boards/alice/threads", json={"body": "newer op"})
+    assert newer.status_code == 201
+    newer_id = newer.json()["thread"]["id"]
+    newer_path = f"/api/v1/profiles/alice/threads/{newer_id}"
+    assert (await http_client.patch(
+        newer_path, headers=csrf, json={"is_hidden": True},
+    )).status_code == 200
+    assert [item["id"] for item in (await http_client.get(f"{listing}?limit=1")).json()] == [
+        newer_id,
+    ]
+    assert [item["id"] for item in (
+        await http_client.get(f"{listing}?limit=1&before={newer_id}")
+    ).json()] == [thread_id]
+    assert (await http_client.get(f"{listing}?limit=1&before={thread_id}")).json() == []
+    assert (await http_client.patch(
+        newer_path, headers=csrf, json={"is_hidden": False},
+    )).status_code == 200
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    assert (await http_client.get(listing)).status_code in {401, 403}
+    bob_csrf = await login(http_client, "bob", "profile-password")
+    assert (await http_client.get(listing)).status_code == 403
+    assert (await http_client.get(f"/api/v1/threads/{thread_id}")).status_code == 404
+    await http_client.post("/api/v1/auth/logout", headers=bob_csrf)
+    csrf = await login(http_client, "alice", "profile-password")
+    assert (await http_client.patch(
+        thread_path, headers=csrf, json={"is_hidden": False},
+    )).status_code == 200
+    assert (await http_client.get(listing)).json() == []
+    assert (await http_client.get(f"/api/v1/threads/{thread_id}")).status_code == 200
+    assert await app.state.postgres_pool.fetchval(
+        "SELECT count(*) FROM moderation_log WHERE action='update_thread' AND target_id=$1",
+        thread_id,
+    ) == 2
+    original = (await http_client.get("/api/v1/profiles/alice")).json()["name"]
+    with monkeypatch.context() as context:
+        async def fail_log(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("audit unavailable")
+        context.setattr(UsersRepository, "log_moderation_in_transaction", fail_log)
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            await http_client.patch(
+                "/api/v1/profiles/alice", headers=csrf, json={"name": "changed"},
+            )
+    assert (await http_client.get("/api/v1/profiles/alice")).json()["name"] == original
+
+
+@pytest.mark.anyio
+async def test_profile_moderation_conflict_and_atomic_audit(
+    http_client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """op не удаляется как ответ, а ошибка аудита откатывает изменение"""
+
+    from app.services.profile_moderation import ProfileModerationService
+
+    await register(http_client, "alice")
+    await register(http_client, "bob")
+    csrf = await login(http_client, "alice", "profile-password")
+    created = await http_client.post("/api/v1/boards/alice/threads", json={"body": "op"})
+    assert created.status_code == 201
+    thread_id = created.json()["thread"]["id"]
+    op_id = created.json()["posts"][0]["id"]
+    reply = await http_client.post(f"/api/v1/threads/{thread_id}/posts", json={"body": "reply"})
+    reply_id = reply.json()["id"]
+    thread_path = f"/api/v1/profiles/alice/threads/{thread_id}"
+    op_path = f"/api/v1/profiles/alice/posts/{op_id}"
+    reply_path = f"/api/v1/profiles/alice/posts/{reply_id}"
+    pool = app.state.postgres_pool
+    assert (await http_client.delete(op_path, headers=csrf)).status_code == 409
+    assert (await http_client.get(f"/api/v1/threads/{thread_id}")).status_code == 200
+    assert await pool.fetchval(
+        "SELECT count(*) FROM moderation_log WHERE target_id=$1 AND target_type='post'", op_id,
+    ) == 0
+    assert (await http_client.patch(thread_path, json={"is_sticky": True})).status_code == 403
+    await http_client.post("/api/v1/auth/logout", headers=csrf)
+    bob_csrf = await login(http_client, "bob", "profile-password")
+    assert (await http_client.delete(reply_path, headers=bob_csrf)).status_code == 403
+    await http_client.post("/api/v1/auth/logout", headers=bob_csrf)
+    csrf = await login(http_client, "alice", "profile-password")
+
+    async def fail_log(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("audit unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ProfileModerationService, "_log", fail_log)
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            await http_client.patch(thread_path, headers=csrf, json={"is_sticky": True})
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            await http_client.delete(reply_path, headers=csrf)
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            await http_client.delete(thread_path, headers=csrf)
+    assert not await pool.fetchval("SELECT is_sticky FROM threads WHERE id=$1", thread_id)
+    assert await pool.fetchval("SELECT EXISTS(SELECT 1 FROM threads WHERE id=$1)", thread_id)
+    assert await pool.fetchval("SELECT EXISTS(SELECT 1 FROM posts WHERE id=$1)", reply_id)
+    pinned = await http_client.patch(thread_path, headers=csrf, json={"is_sticky": True})
+    assert pinned.status_code == 200
+    assert (await http_client.delete(reply_path, headers=csrf)).status_code == 204
+    logs = await pool.fetch(
+        "SELECT action, target_type, metadata FROM moderation_log "
+        "WHERE (target_type='thread' AND target_id=$1) "
+        "OR (target_type='post' AND target_id=$2) ORDER BY id", thread_id, reply_id,
+    )
+    assert [row["action"] for row in logs] == ["update_thread", "delete_post"]
+    assert all("profile_owner" in row["metadata"] for row in logs)
+    assert (await http_client.delete(thread_path, headers=csrf)).status_code == 204
+    assert await pool.fetchval(
+        "SELECT count(*) FROM moderation_log WHERE action='delete_thread' AND target_id=$1",
+        thread_id,
+    ) == 1
+
+
+@pytest.mark.anyio
+async def test_registration_handle_errors(http_client: AsyncClient) -> None:
+    """различать формат, текущие границы длины и конфликт имени"""
+
+    async def check(handle: str, status: int, code: str) -> None:
+        response = await http_client.post(
+            "/api/v1/auth/register", json={"handle": handle, "password": "profile-password"}
+        )
+        assert response.status_code == status
+        assert "profile-password" not in response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == code
+        if code == "handle_length":
+            limits = app.state.site_settings.identifiers
+            assert detail["min_length"] == limits.profile_handle_min_length
+            assert detail["max_length"] == limits.profile_handle_max_length
+
+    await check("-bad", 422, "handle_invalid")
+    for name in ("", "ab", "x" * 33, "x" * 64):
+        await check(name, 422, "handle_length")
+    await register(http_client, "abc")
+    await register(http_client, "x" * 32)
+    await check("abc", 409, "handle_taken")
+    limits = app.state.site_settings.identifiers
+    limits.profile_handle_min_length = 4
+    limits.profile_handle_max_length = 17
+    await check("def", 422, "handle_length")
+    await check("y" * 18, 422, "handle_length")
+    await register(http_client, "y" * 17)
 
 
 @pytest.mark.anyio
@@ -1214,7 +2248,8 @@ async def test_profile_registration_policy_moderation_and_urls(http_client: Asyn
     assert hidden.status_code == 200
     assert (await http_client.get(f"/api/v1/threads/{thread_id}")).status_code == 404
     log = await app.state.postgres_pool.fetchrow(
-        "SELECT action, metadata FROM moderation_log WHERE target_id=$1", thread_id
+        "SELECT action, metadata FROM moderation_log WHERE target_type='thread' AND target_id=$1",
+        thread_id,
     )
     assert log is not None and log["action"] == "update_thread"
     assert "profile_owner" in log["metadata"] and "board_id" in log["metadata"]

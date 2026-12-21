@@ -129,5 +129,7 @@ async def test_save_site_settings_uses_one_transaction() -> None:
 
     assert pool.connection.transactions == 1
     # identifiers сохраняются отдельной группой рядом с media и остальными настройками
-    assert len(pool.connection.executed) == 9
-    assert all("updated_at = now()" in query for query, _ in pool.connection.executed)
+    assert "pg_advisory_xact_lock" in pool.connection.executed[0][0]
+    writes = pool.connection.executed[1:]
+    assert len(writes) == 10
+    assert all("updated_at = now()" in query for query, _ in writes)

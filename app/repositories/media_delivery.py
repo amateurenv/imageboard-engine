@@ -20,7 +20,7 @@ class DeliverableMedia:
     board_type: str
 
 
-DELIVERABLE_MEDIA_SQL = """
+_READY_MEDIA_SQL = """
 SELECT media.id, media.public_key, media.mime_type, media.display_path, media.preview_path,
        media.media_kind, media.canonical_path, media.canonical_mime_type,
        board.board_type
@@ -40,10 +40,28 @@ WHERE media.public_key=$1
       OR (media.media_kind IN ('video', 'video_note') AND media.canonical_path IS NOT NULL
           AND media.preview_path IS NOT NULL AND media.canonical_mime_type = 'video/mp4')
   )
+"""
+
+DELIVERABLE_MEDIA_SQL = (
+    _READY_MEDIA_SQL
+    + """
   AND post.is_hidden=FALSE
   AND thread.is_hidden=FALSE
   AND board.is_active=TRUE
 """
+)
+
+REPORT_MEDIA_SQL = (
+    _READY_MEDIA_SQL
+    + """
+  AND EXISTS (
+      SELECT 1 FROM reports r WHERE r.id=$2 AND r.board_id=board.id
+        AND r.thread_id=thread.id
+        AND post.id=CASE WHEN r.target_type='post' THEN r.target_id
+            ELSE (SELECT min(id) FROM posts WHERE thread_id=thread.id) END
+  )
+"""
+)
 
 
 def _deliverable(row: Record) -> DeliverableMedia:
@@ -72,4 +90,12 @@ class MediaDeliveryRepository:
         """вернуть только готовое и видимое attached media"""
 
         row = await self._pool.fetchrow(DELIVERABLE_MEDIA_SQL, public_key)
+        return None if row is None else _deliverable(row)
+
+    async def get_report_deliverable(
+        self, report_id: int, public_key: str
+    ) -> DeliverableMedia | None:
+        """готовое вложение цели жалобы для защищённого просмотра сотрудником"""
+
+        row = await self._pool.fetchrow(REPORT_MEDIA_SQL, public_key, report_id)
         return None if row is None else _deliverable(row)

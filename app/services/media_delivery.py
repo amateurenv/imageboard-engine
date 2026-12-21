@@ -67,6 +67,25 @@ class MediaDeliveryService:
         media = await self._repository.get_deliverable(public_key)
         if media is None or not self._access.allows(media, actor):
             return None
+        return self._delivery(media, asset_kind)
+
+    async def resolve_report(
+        self, report_id: int, public_key: str, asset_kind: str
+    ) -> MediaDelivery | None:
+        if PUBLIC_KEY_PATTERN.fullmatch(public_key) is None:
+            return None
+        if asset_kind not in {"preview", "display", "content"}:
+            return None
+        media = await self._repository.get_report_deliverable(report_id, public_key)
+        if media is None:
+            return None
+        delivery = self._delivery(media, asset_kind)
+        if delivery is None:
+            return None
+        return MediaDelivery(delivery.content_type, delivery.accel_path, cache_control="no-store")
+
+    @staticmethod
+    def _delivery(media: DeliverableMedia, asset_kind: str) -> MediaDelivery | None:
         if media.media_kind in VIDEO_KINDS:
             video_path = f"video/{media.id}.mp4"
             preview_name = f"{media.id}.webp"

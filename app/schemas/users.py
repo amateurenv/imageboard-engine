@@ -1,6 +1,7 @@
 """формы запросов и ответов для регистрации и сессий"""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -22,7 +23,7 @@ class LoginSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    login: str = Field(min_length=1, max_length=30)
+    login: str = Field(min_length=1, max_length=63)
     password: str = Field(min_length=8, max_length=72)
 
     @field_validator("password")
@@ -42,6 +43,7 @@ class RegisterSchema(BaseModel):
 
     handle: str = Field(min_length=1, max_length=63, pattern=r"^[a-z0-9][a-z0-9_-]*$")
     password: str = Field(min_length=8, max_length=72)
+    privacy_notice_version: Literal["draft-v1"] | None = None
 
     @field_validator("password")
     @classmethod

@@ -8,6 +8,7 @@ from pathlib import Path
 import asyncpg
 
 from app.core.config import get_settings
+from app.core.site_settings import ThreadSettings
 
 # корень проекта - папка на два уровня выше этого файла
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,18 @@ MIGRATION_NAME = re.compile(r"^\d{3,}_[a-z0-9_]+\.sql$")
 
 # один и тот же ключ не даст двум процессам менять базу одновременно
 MIGRATION_LOCK_ID = 836_251_904
+
+
+async def execute_migration(connection: asyncpg.Connection, migration_id: str, sql: str) -> None:
+    """инициализировать настройки только при создании новой схемы"""
+
+    await connection.execute(sql)
+    if migration_id == "001_initial_schema":
+        # 006 добавляет старый default, если лимит ещё отсутствует
+        await connection.execute(
+            "INSERT INTO site_settings (key, value) VALUES ('thread', $1::jsonb)",
+            ThreadSettings().model_dump_json(),
+        )
 
 
 def get_checksum(path: Path) -> str:
@@ -103,7 +116,13 @@ async def run_migrations() -> None:
 
                 # sql и запись в журнал выполняются как одна операция
                 async with connection.transaction():
-                    await connection.execute(sql)
+                    if migration_id == "031_publication_history":
+                        # только непрерывная чистая установка подтверждает полноту предыстории
+                        await connection.execute(
+                            "SELECT set_config('imageboard.fresh_install', $1, true)",
+                            "true" if not applied_rows else "false",
+                        )
+                    await execute_migration(connection, migration_id, sql)
 
                     await connection.execute(
                         """

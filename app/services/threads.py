@@ -2,41 +2,54 @@
 
 # ruff: noqa: E501 - policy claim передаёт все поля без скрытых промежуточных объектов
 
-import re
+from uuid import UUID
 
 from app.core.pagination import (
+    BacklinkCursor,
     PostCursor,
     ThreadCursor,
+    ThreadSort,
+    encode_backlink_cursor,
     encode_post_cursor,
     encode_thread_cursor,
 )
-from app.core.security import hash_password
+from app.core.post_markup import automatic_subject, reference_ids
+from app.core.security import hash_password, hash_token
 from app.core.site_settings import SiteSettings
 from app.core.urls import thread_canonical_url
 from app.repositories.threads import (
     PostCreationResult,
     PostRecord,
+    Publication,
     PublicMediaRecord,
+    ThreadPagePosition,
     ThreadRecord,
     ThreadsRepository,
 )
 from app.repositories.users import UserRecord
 from app.schemas.media import PublicMediaUrls
 from app.schemas.threads import (
+    BACKLINK_PAGE_LIMIT,
+    BacklinkBatchPage,
+    BacklinkBatchRequest,
+    BacklinkBatchResponse,
+    PostBacklinksResponse,
     PostCreate,
+    PostRead,
     PostSummary,
+    PublicationReceipt,
+    PublicPost,
     ThreadCreate,
     ThreadDetail,
+    ThreadFeedResponse,
     ThreadListResponse,
     ThreadPageResponse,
+    ThreadPreview,
     ThreadSummary,
     ThreadWithPosts,
 )
 from app.services.posting_claims import PostingClaimError, PostingClaimsService
 from app.services.posting_policy import PostingBoard, check_posting_permission
-
-# паттерн ссылок на посты: >>123
-POST_REFERENCE_PATTERN = re.compile(r">>(\d+)")
 
 
 class DeletionPasswordError(ValueError):
@@ -60,48 +73,144 @@ class ThreadsService:
         self._posting_claims = posting_claims
 
     async def list_threads(
+        self, board_slug: str, cursor: ThreadCursor | None, limit: int
+    ) -> ThreadListResponse | None:
+        """вернуть компактную страницу тредов существующего api"""
+
+        records = await self._repository.list_thread_summaries(
+            board_slug, self._cursor_position(cursor), limit
+        )
+        if records is None:
+            return None
+        next_cursor = None
+        if len(records) > limit:
+            last = records[limit - 1]
+            next_cursor = encode_thread_cursor(
+                board_slug=board_slug, sticky=last.is_sticky,
+                bumped_at=last.bumped_at, thread_id=last.id,
+            )
+        return ThreadListResponse(
+            items=[
+                ThreadSummary(
+                    id=record.id, subject=record.subject, is_sticky=record.is_sticky,
+                    bumped_at=record.bumped_at, canonical_url=self._thread_url(record),
+                )
+                for record in records[:limit]
+            ],
+            next_cursor=next_cursor,
+        )
+
+    async def list_feed(
         self,
         board_slug: str,
+        board_type: str,
+        cursor_scope: str,
         cursor: ThreadCursor | None,
         limit: int,
-    ) -> ThreadListResponse | None:
-        """вернуть страницу тредов доски, None если доски нет"""
+        sort: ThreadSort,
+    ) -> ThreadFeedResponse | None:
+        """вернуть страницу ленты с постами и счётчиками"""
 
-        board_id = await self._repository.get_board_id_by_slug(board_slug)
-        if board_id is None:
-            return None
-
-        records = await self._repository.list_threads_page(
-            board_id=board_id,
-            cursor_sticky=None if cursor is None else cursor.sticky,
-            cursor_bumped_at=None if cursor is None else cursor.bumped_at,
-            cursor_id=None if cursor is None else cursor.id,
+        page = await self._repository.list_threads_page(
+            slug=board_slug,
+            board_type=board_type,
+            position=self._cursor_position(cursor),
             limit=limit,
+            sort=sort,
         )
-        page_records = records[:limit]
+        if page is None:
+            return None
+        records, has_more = page
         next_cursor = None
-
-        if len(records) > limit and page_records:
-            last_record = page_records[-1]
+        if has_more:
+            last = records[-1]
             next_cursor = encode_thread_cursor(
-                board_slug=board_slug,
-                sticky=last_record.is_sticky,
-                bumped_at=last_record.bumped_at,
-                thread_id=last_record.id,
+                board_slug=cursor_scope,
+                sticky=last.thread.is_sticky,
+                bumped_at=last.thread.created_at if sort == "created" else last.thread.bumped_at,
+                thread_id=last.thread.id,
+                sort=sort,
+                reply_count=last.reply_count if sort == "replies" else None,
             )
 
-        items = [
-            ThreadSummary(
-                id=record.id,
-                subject=record.subject,
-                is_sticky=record.is_sticky,
-                bumped_at=record.bumped_at,
-                canonical_url=self._thread_url(record),
+        items = []
+        for record in records:
+            detail = self._to_detail(record.thread)
+            items.append(
+                ThreadPreview(
+                    **detail.model_dump(),
+                    op=None if record.op is None else self._to_post_read(
+                        record.op, detail.canonical_url
+                    ),
+                    replies=[
+                        self._to_post_read(post, detail.canonical_url) for post in record.replies
+                    ],
+                    reply_count=record.reply_count,
+                )
             )
-            for record in page_records
-        ]
+        return ThreadFeedResponse(items=items, next_cursor=next_cursor)
 
-        return ThreadListResponse(items=items, next_cursor=next_cursor)
+    @staticmethod
+    def _cursor_position(cursor: ThreadCursor | None) -> ThreadPagePosition | None:
+        """преобразовать cursor в ключ запроса postgresql"""
+
+        if cursor is None:
+            return None
+        key = cursor.bumped_at if cursor.reply_count is None else cursor.reply_count
+        return ThreadPagePosition(cursor.sticky, key, cursor.id)
+
+    async def resolve_thread(
+        self, slug: str, board_type: str, thread_number: int
+    ) -> ThreadDetail | None:
+        """разрешить адрес треда для перехода на числовой rest маршрут"""
+
+        thread = await self._repository.resolve_thread(slug, board_type, thread_number)
+        return None if thread is None else self._to_detail(thread)
+
+    async def get_post(self, post_id: int) -> PublicPost | None:
+        """прочитать отдельный пост для карточки или перехода"""
+
+        record = await self._repository.get_public_post(post_id)
+        if record is None:
+            return None
+        url = thread_canonical_url(record.board_type, record.board_slug, record.thread_number)
+        post = self._to_post_read(record.post, url)
+        return PublicPost(**post.model_dump(), is_op=record.is_op)
+
+    async def list_backlinks(
+        self, post_id: int, cursor: BacklinkCursor | None, limit: int
+    ) -> PostBacklinksResponse | None:
+        """вернуть страницу обратных ссылок после cursor"""
+
+        ids = await self._repository.list_backlinks_page(
+            post_id, None if cursor is None else cursor.after_id, limit
+        )
+        if ids is None:
+            return None
+        return PostBacklinksResponse(
+            items=ids[:limit],
+            next_cursor=(
+                encode_backlink_cursor(post_id=post_id, after_id=ids[limit - 1])
+                if len(ids) > limit else None
+            ),
+        )
+
+    async def list_backlinks_batch(self, batch: BacklinkBatchRequest) -> BacklinkBatchResponse:
+        rows = await self._repository.list_backlinks_batch(
+            [target.post_id for target in batch.targets],
+            [target.after_id for target in batch.targets],
+            BACKLINK_PAGE_LIMIT,
+        )
+        return BacklinkBatchResponse(targets=[
+            BacklinkBatchPage(
+                post_id=target.post_id,
+                available=available,
+                items=ids[:BACKLINK_PAGE_LIMIT],
+                next_after_id=ids[:BACKLINK_PAGE_LIMIT][-1] if ids else target.after_id,
+                has_more=len(ids) > BACKLINK_PAGE_LIMIT,
+            )
+            for target, (available, ids) in zip(batch.targets, rows, strict=True)
+        ])
 
     async def get_thread(
         self,
@@ -129,7 +238,7 @@ class ThreadsService:
 
         # база вернула ответы от новых к старым, интерфейс получает привычный порядок
         replies = [
-            self._to_post_summary(post, self._thread_url(page.thread))
+            self._to_post_read(post, self._thread_url(page.thread))
             for post in reversed(reply_records)
         ]
 
@@ -138,7 +247,7 @@ class ThreadsService:
             op=(
                 None
                 if page.op is None
-                else self._to_post_summary(page.op, self._thread_url(page.thread))
+                else self._to_post_read(page.op, self._thread_url(page.thread))
             ),
             replies=replies,
             next_cursor=next_cursor,
@@ -163,9 +272,13 @@ class ThreadsService:
             actor_role=None if actor is None else actor.role,
         )
 
-        self._check_subject_length(thread_create.subject)
+        subject = thread_create.subject.strip() or automatic_subject(
+            thread_create.body, self._site_settings.thread.max_subject_length
+        )
+        self._check_subject_length(subject)
         self._check_post_length(thread_create.body)
-        self._check_author_name(thread_create.author_name)
+        author_name, publication = await self._publication(thread_create, actor)
+        references = reference_ids(thread_create.body)
         deletion_password_hash = self._deletion_password_hash(
             actor, thread_create.deletion_password
         )
@@ -182,18 +295,20 @@ class ThreadsService:
                 actor_role=None if actor is None else actor.role,
             )
             creation_result = await self._posting_claims.create_thread_with_media(
-                claim_board, actor, thread_create.subject, thread_create.author_name or None,
+                claim_board, actor, subject, author_name,
                 thread_create.body, deletion_password_hash, thread_create.posting_claim_token,
-                thread_create.media_ids,
+                thread_create.media_ids, publication=publication, references=references,
             )
         else:
             creation_result = await self._repository.create_thread(
             board_id=board.id,
-            subject=thread_create.subject,
-            author_name=thread_create.author_name or None,
+            subject=subject,
+            author_name=author_name,
             body=thread_create.body,
             author_user_id=None if actor is None else actor.id,
             deletion_password_hash=deletion_password_hash,
+            publication=publication,
+            reference_ids=references,
             )
 
         media_by_post = (
@@ -201,12 +316,17 @@ class ThreadsService:
             if thread_create.media_ids
             else {}
         )
+        canonical_url = thread_canonical_url(
+            board.board_type, board_slug, creation_result.thread.thread_number
+        )
         return ThreadWithPosts(
-            thread=self._to_detail(creation_result.thread),
+            thread=self._to_detail(creation_result.thread).model_copy(
+                update={"canonical_url": canonical_url}
+            ),
             posts=[
                 self._to_post_summary(
                     creation_result.post,
-                    self._thread_url(creation_result.thread),
+                    canonical_url,
                     media_by_post.get(creation_result.post.id, ()),
                 )
             ],
@@ -220,6 +340,9 @@ class ThreadsService:
         board = await self._repository.get_thread_posting(thread_id)
         if board is None:
             return None
+        thread = await self._repository.get_thread(thread_id)
+        if thread is None:
+            return None
         check_posting_permission(
             PostingBoard(
                 board.board_type, board.owner_user_id,
@@ -230,10 +353,10 @@ class ThreadsService:
             actor_role=None if actor is None else actor.role,
         )
         self._check_post_length(post_create.body)
-        self._check_author_name(post_create.author_name)
+        author_name, publication = await self._publication(post_create, actor)
         deletion_password_hash = self._deletion_password_hash(actor, post_create.deletion_password)
 
-        reference_ids = self._extract_references(post_create.body)
+        references = reference_ids(post_create.body)
         creation_result: PostCreationResult | None
 
         if post_create.media_ids:
@@ -248,18 +371,19 @@ class ThreadsService:
                 actor_role=None if actor is None else actor.role,
             )
             creation_result = await self._posting_claims.create_post_with_media(
-                claim_board, thread_id, actor, post_create.author_name or None, post_create.body,
-                reference_ids, deletion_password_hash, post_create.posting_claim_token,
-                post_create.media_ids,
+                claim_board, thread_id, actor, author_name, post_create.body,
+                references, deletion_password_hash, post_create.posting_claim_token,
+                post_create.media_ids, publication=publication,
             )
         else:
             creation_result = await self._repository.create_post(
             thread_id=thread_id,
-            author_name=post_create.author_name or None,
+            author_name=author_name,
             body=post_create.body,
-            reference_ids=reference_ids,
+            reference_ids=references,
             author_user_id=None if actor is None else actor.id,
             deletion_password_hash=deletion_password_hash,
+            publication=publication,
             )
         if creation_result is None:
             return None
@@ -272,6 +396,7 @@ class ThreadsService:
         )
         return self._to_post_summary(
             creation_result.post,
+            thread_url=self._thread_url(thread),
             media=media_by_post.get(creation_result.post.id, ()),
         )
 
@@ -289,21 +414,40 @@ class ThreadsService:
         if len(body) > max_length:
             raise ValueError(f"body too long: {len(body)} > {max_length}")
 
-    def _check_author_name(self, author_name: str | None) -> None:
-        """проверить длину имени по post.max_author_name_length"""
+    async def _publication(
+        self, draft: ThreadCreate | PostCreate, actor: UserRecord | None
+    ) -> tuple[str | None, Publication]:
+        """разрешить имя только из собственной profile-доски"""
 
-        if author_name:
-            max_length = self._site_settings.post.max_author_name_length
-            if len(author_name) > max_length:
-                raise ValueError(
-                    f"author_name too long: {len(author_name)} > {max_length}"
-                )
+        # cookie могла измениться в другой вкладке после открытия формы
+        if ("expected_actor_id" in draft.model_fields_set
+            and draft.expected_actor_id != (actor.id if actor else None)):
+            raise PostingClaimError("publication_session_changed", 403)
+        key = hash_token(str(draft.publication_key)) if draft.publication_key else None
+        if draft.author_mode != "profile":
+            return None, Publication(key_hash=key)
+        profile = await self._repository.get_profile_author(actor.id) if actor else None
+        if profile is None:
+            raise PostingClaimError("public_profile_required", 403)
+        handle, name = profile
+        return name, Publication(handle, key)
 
-    def _extract_references(self, body: str) -> list[int]:
-        """вернуть уникальные числа из >>N в теле поста"""
+    async def get_publication(
+        self, key: UUID, actor: UserRecord | None
+    ) -> PublicationReceipt | None:
+        """подтвердить запись по ключу и действующей сессии отправителя"""
 
-        references = [int(ref) for ref in POST_REFERENCE_PATTERN.findall(body)]
-        return list(dict.fromkeys(references))
+        row = await self._repository.get_publication(
+            hash_token(str(key)), None if actor is None else actor.id,
+        )
+        if row is None:
+            return None
+        return PublicationReceipt(
+            post_id=row["id"], thread_id=row["thread_id"], is_op=row["is_op"],
+            thread_canonical_url=thread_canonical_url(
+                row["board_type"], row["slug"], row["thread_number"]
+            ),
+        )
 
     @staticmethod
     def _deletion_password_hash(actor: UserRecord | None, password: str | None) -> str | None:
@@ -370,6 +514,21 @@ class ThreadsService:
                 )
                 for item in (post.media if media is None else media)
             ],
+        )
+
+    def _to_post_read(self, post: PostRecord, thread_url: str) -> PostRead:
+        """добавить видимые связи к публичному посту"""
+
+        return PostRead(
+            **self._to_post_summary(post, thread_url).model_dump(),
+            reference_ids=list(post.reference_ids),
+            backlink_ids=list(post.backlink_ids),
+            backlink_count=post.backlink_count,
+            author_profile_url=f"/@{post.public_author_handle}" if post.public_author_handle else None,
+            next_backlink_cursor=(
+                encode_backlink_cursor(post_id=post.id, after_id=post.backlink_ids[-1])
+                if post.backlink_count > len(post.backlink_ids) else None
+            ),
         )
 
     @staticmethod

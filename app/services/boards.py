@@ -84,6 +84,7 @@ class BoardsService:
                 post_count=board.post_count,
                 active_post_count=board.active_post_count,
                 canonical_url=board_canonical_url("public", board.slug),
+                category_id=board.category_id,
             )
             for board in boards
         ]
@@ -108,6 +109,7 @@ class BoardsService:
             post_count=board.post_count,
             active_post_count=board.active_post_count,
             canonical_url=board_canonical_url("public", board.slug),
+            category_id=board.category_id,
         )
 
     async def create_board(self, board_create: BoardCreate) -> BoardManagement:
@@ -134,6 +136,8 @@ class BoardsService:
 
         # сохраняем текущее значение для полей со значением None
         values = asdict(current)
+        values.pop("category_id")
+        values.pop("board_type")
         values.update(update.model_dump(exclude_none=True))
 
         updated = await self._boards_repository.update_board(**values)

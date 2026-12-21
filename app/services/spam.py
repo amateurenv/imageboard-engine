@@ -19,6 +19,10 @@ local current = tonumber(redis.call('GET', KEYS[1]) or '0')
 local limit = tonumber(ARGV[2])
 
 if current >= limit then
+    local remaining = redis.call('TTL', KEYS[1])
+    if remaining >= 0 then
+        return -math.max(remaining, 1)
+    end
     return 0
 end
 
@@ -78,6 +82,17 @@ class SpamService:
             "media upload rate limit exceeded",
         )
 
+    async def check_backlinks_batch_limit(self, client_ip: str) -> None:
+        await self._check_limit(
+            f"spam:backlinks_batch:{client_ip}", 30, 60, "backlinks check limit exceeded"
+        )
+
+    async def check_report_limit(self, client_ip: str, identity: str, authenticated: bool) -> None:
+        await self._check_limit(f"spam:reports:ip:{client_ip}", 30, 3600, "report rate limit")
+        await self._check_limit(
+            f"spam:reports:{identity}", 10 if authenticated else 5, 3600, "report rate limit"
+        )
+
     async def _check_limit(self, key: str, limit: int, ttl: int, detail: str) -> None:
         """проверить и увеличить счётчик без гонки запросов"""
 
@@ -93,4 +108,5 @@ class SpamService:
             limit,
         )
         if allowed != 1:
-            raise HTTPException(status_code=429, detail=detail)
+            headers = {"Retry-After": str(-allowed if allowed < 0 else 1)}
+            raise HTTPException(status_code=429, detail=detail, headers=headers)

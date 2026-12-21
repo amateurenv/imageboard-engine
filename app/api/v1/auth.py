@@ -13,14 +13,24 @@ from app.api.dependencies import (
 )
 from app.core.config import get_settings
 from app.core.security import CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL_SECONDS, hash_password
+from app.core.site_settings import SiteSettings
 from app.schemas.users import AccountPublic, LoginSchema, RegisterSchema, UserPublic
 from app.services.profiles import RegistrationError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def handle_error_detail(code: str, settings: SiteSettings) -> dict[str, str | int]:
+    detail: dict[str, str | int] = {"code": code}
+    if code == "handle_length":
+        detail["min_length"] = settings.identifiers.profile_handle_min_length
+        detail["max_length"] = settings.identifiers.profile_handle_max_length
+    return detail
+
+
 @router.post("/register", response_model=AccountPublic, status_code=201)
 async def register(
+    request: Request,
     registration: RegisterSchema,
     profiles_service: ProfilesServiceDependency,
 ) -> AccountPublic:
@@ -30,11 +40,13 @@ async def register(
         return await profiles_service.register(
             registration.handle,
             hash_password(registration.password),
+            registration.privacy_notice_version,
         )
     except RegistrationError as error:
+        detail = handle_error_detail(error.code, request.app.state.site_settings)
+        detail["message"] = str(error)
         raise HTTPException(
-            status_code=409,
-            detail={"code": "handle_taken", "message": str(error)},
+            status_code=409 if error.code == "handle_taken" else 422, detail=detail,
         ) from error
 
 

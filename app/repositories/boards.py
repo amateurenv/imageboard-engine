@@ -14,6 +14,7 @@ SELECT
     b.title,
     b.description,
     b.is_nsfw,
+    b.category_id,
     count(DISTINCT t.id) FILTER (WHERE t.is_archived = FALSE)::integer AS thread_count,
     count(p.id)::integer AS post_count,
     count(p.id) FILTER (WHERE p.created_at >= now() - $1::interval)::integer AS active_post_count
@@ -31,6 +32,7 @@ SELECT
     b.title,
     b.description,
     b.is_nsfw,
+    b.category_id,
     count(DISTINCT t.id) FILTER (WHERE t.is_archived = FALSE)::integer AS thread_count,
     count(p.id)::integer AS post_count,
     count(p.id) FILTER (WHERE p.created_at >= now() - $2::interval)::integer AS active_post_count
@@ -42,7 +44,8 @@ GROUP BY b.id
 """
 
 # поля доски для полного представления в админке
-BOARD_COLUMNS = "slug, title, description, position, is_active, is_nsfw, media_overrides"
+BOARD_COLUMNS = ("slug, title, description, position, is_active, is_nsfw, "
+                 "media_overrides, category_id, board_type")
 
 SELECT_BY_SLUG_SQL = f"""
 SELECT {BOARD_COLUMNS}
@@ -57,7 +60,8 @@ RETURNING {BOARD_COLUMNS}
 """
 
 LIST_ALL_BOARDS_SQL = """
-SELECT id, slug, title, description, position, is_active, is_nsfw, media_overrides
+SELECT id, slug, title, description, position, is_active, is_nsfw,
+       media_overrides, category_id, board_type
 FROM boards
 ORDER BY position ASC, id ASC
 """
@@ -101,6 +105,7 @@ class BoardRecord:
     thread_count: int
     post_count: int
     active_post_count: int
+    category_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +119,8 @@ class BoardDetailRecord:
     is_active: bool
     is_nsfw: bool
     media_overrides: dict[str, object]
+    category_id: int | None = None
+    board_type: str = 'public'
 
 
 def _detail_record(row: Record) -> BoardDetailRecord:
@@ -133,6 +140,8 @@ def _detail_record(row: Record) -> BoardDetailRecord:
         is_active=row["is_active"],
         is_nsfw=row["is_nsfw"],
         media_overrides=media_overrides,
+        category_id=row["category_id"],
+        board_type=row["board_type"],
     )
 
 
@@ -160,6 +169,7 @@ class BoardsRepository:
                 thread_count=row["thread_count"],
                 post_count=row["post_count"],
                 active_post_count=row["active_post_count"],
+                category_id=row["category_id"],
             )
             for row in rows
         ]
@@ -192,6 +202,7 @@ class BoardsRepository:
             thread_count=row["thread_count"],
             post_count=row["post_count"],
             active_post_count=row["active_post_count"],
+            category_id=row["category_id"],
         )
 
     async def get_by_slug_for_update(

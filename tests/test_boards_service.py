@@ -60,6 +60,7 @@ async def test_list_public_boards_returns_active_boards() -> None:
                 "post_count": 2,
                 "active_post_count": 1,
                     "canonical_url": "/b",
+                "category_id": None,
             },
             {
                 "slug": "adult",
@@ -70,6 +71,7 @@ async def test_list_public_boards_returns_active_boards() -> None:
                 "post_count": 0,
                 "active_post_count": 0,
                     "canonical_url": "/adult",
+                "category_id": None,
             },
         ]
     }

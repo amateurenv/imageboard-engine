@@ -27,8 +27,8 @@ RETURNING id, login, role, created_at
 
 CREATE_PROFILE_USER_SQL = """
 WITH new_user AS (
-    INSERT INTO users (login, password_hash, role)
-    VALUES ($1, $2, 'user')
+    INSERT INTO users (login, password_hash, role, privacy_notice_version, privacy_accepted_at)
+    VALUES ($1, $2, 'user', $3::text, CASE WHEN $3 IS NOT NULL THEN now() END)
     RETURNING id, login, role, created_at
 ), new_profile_board AS (
     INSERT INTO boards (
@@ -131,11 +131,15 @@ class UsersRepository:
 
         return _to_record(row)
 
-    async def create_profile_user(self, handle: str, password_hash: str) -> UserRecord:
+    async def create_profile_user(
+        self, handle: str, password_hash: str, privacy_notice_version: str | None = None
+    ) -> UserRecord:
         """создать обычный аккаунт и profile-доску одним sql выражением"""
 
         # cte откатит и пользователя, и доску при конфликте handle или ошибке вставки
-        row = await self._postgres_pool.fetchrow(CREATE_PROFILE_USER_SQL, handle, password_hash)
+        row = await self._postgres_pool.fetchrow(
+            CREATE_PROFILE_USER_SQL, handle, password_hash, privacy_notice_version
+        )
         if row is None:
             raise RuntimeError(f"profile user not created: {handle}")
         return _to_record(row)

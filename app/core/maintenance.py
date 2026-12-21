@@ -6,9 +6,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-if sys.platform == "linux":
-    import fcntl
-
 
 @contextmanager
 def _open_directory(path: Path) -> Iterator[int]:
@@ -36,6 +33,8 @@ class Maintenance:
         if sys.platform != "linux":
             yield True
             return
+        import fcntl
+
         with _open_directory(self._locks / "backup-writers") as writers:
             try:
                 with _open_directory(self._locks / "backup-admission") as admission:

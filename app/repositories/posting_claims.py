@@ -53,6 +53,24 @@ class PostingClaimsRepository:
     def __init__(self, pool: Pool) -> None:
         self._pool = pool
 
+    async def list_media_status(
+        self, slug: str, token_hash: str, account_id: int | None
+    ) -> list[Record]:
+        """прочитать состояния только внутри активного claim отправителя"""
+
+        return await self._pool.fetch(
+            """
+            SELECT m.id, m.processing_state FROM posting_claims AS c
+            JOIN boards AS b ON b.id = c.board_id AND b.is_active
+            LEFT JOIN media AS m ON m.posting_claim_id = c.id AND m.post_id IS NULL
+            WHERE b.slug = $1 AND c.token_hash = $2 AND c.expires_at > now()
+              AND c.consumed_at IS NULL AND c.sticker_thread_id IS NULL
+              AND c.account_user_id IS NOT DISTINCT FROM $3
+            ORDER BY m.id
+            """,
+            slug, token_hash, account_id,
+        )
+
     async def get_board(self, slug: str) -> ClaimBoard | None:
         row = await self._pool.fetchrow(
             """SELECT id, board_type, owner_user_id, thread_creation_policy, reply_policy,

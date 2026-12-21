@@ -43,6 +43,7 @@ async def upload_image(
         raise HTTPException(
             status_code=429,
             detail={"code": "media_rate_limited"},
+            headers=exc.headers,
         ) from exc
     try:
         if posting_claim_token is None:

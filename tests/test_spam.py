@@ -82,6 +82,16 @@ async def test_post_limit_returns_429_when_redis_rejects_request() -> None:
 
 
 @pytest.mark.anyio
+async def test_rate_limit_reports_remaining_window() -> None:
+    """заголовок не меняет лимит и отражает оставшееся окно"""
+
+    service = SpamService(FakeRedis([-123]), SiteSettings())
+    with pytest.raises(HTTPException) as error:
+        await service.check_post_limit("203.0.113.10", 42)
+    assert error.value.headers == {"Retry-After": "123"}
+
+
+@pytest.mark.anyio
 async def test_zero_limit_disables_rate_limit() -> None:
     """значение 0 не делает запрос к redis"""
 

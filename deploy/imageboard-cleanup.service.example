@@ -19,3 +19,6 @@ TimeoutStartSec=15min
 ExecStart=/srv/imageboard-engine/.venv/bin/python -m scripts.cleanup_posting_claims
 ExecStart=/srv/imageboard-engine/.venv/bin/python -m scripts.cleanup_media_files
 ExecStart=/srv/imageboard-engine/.venv/bin/python -m scripts.cleanup_sessions
+ExecStart=/srv/imageboard-engine/.venv/bin/python -m scripts.cleanup_publication_history --automatic --limit 1000
+ExecStart=/srv/imageboard-engine/.venv/bin/python -m scripts.cleanup_notifications --limit 1000
+ExecStart=/srv/imageboard-engine/.venv/bin/python -m scripts.cleanup_reports --limit 1000

@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light;
+  --background: #f1f5f9;
+  --surface: #ffffff;
+  --subtle: #e2e8f0;
+  --border: #64748b;
+  --text: #0f172a;
+  --muted: #475569;
+  --accent: #1e40af;
+  --accent-soft: #dbeafe;
+  --accent-hover: #1e3a8a;
+  --accent-text: #ffffff;
+  --button: #e2e8f0;
+  --button-hover: #cbd5e1;
+  --field: #f8fafc;
+  --disabled: #cbd5e1;
+  --error: #b91c1c;
+  --success: #166534;
+  --warning: #854d0e;
+  --space: clamp(0.875rem, 2vw, 1.5rem);
+  --control-height: 2.125rem;
+  --radius: 0.375rem;
+  font: 100%/1.5 system-ui, sans-serif;
+}
+
+@media (width < 48rem), (pointer: coarse) {
+  :root { --control-height: 2.75rem; }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --background: #0f172a;
+  --surface: #1e293b;
+  --subtle: #334155;
+  --border: #94a3b8;
+  --text: #f8fafc;
+  --muted: #cbd5e1;
+  --accent: #93c5fd;
+  --accent-soft: #1e3a8a;
+  --accent-hover: #bfdbfe;
+  --accent-text: #0f172a;
+  --button: #334155;
+  --button-hover: #475569;
+  --field: #0f172a;
+  --disabled: #334155;
+  --error: #fca5a5;
+  --success: #86efac;
+  --warning: #fde68a;
+}
+
+/* эффекты кнопок не меняют размеры элементов */
+button {
+  transition: transform .12s ease, filter .12s ease, background-color .12s ease,
+    color .12s ease, box-shadow .12s ease;
+}
+@media (hover: hover) {
+  button:not(:disabled):hover { filter: brightness(1.08); transform: translateY(-1px); }
+}
+button:not(:disabled):active { filter: brightness(.94); transform: translateY(0) scale(.97); }
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+  button:not(:disabled):hover, button:not(:disabled):active { transform: none; }
+}

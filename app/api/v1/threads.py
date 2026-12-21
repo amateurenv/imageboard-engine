@@ -1,5 +1,6 @@
 """маршруты для тредов"""
 
+from asyncpg import UniqueViolationError
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.api.dependencies import (
@@ -12,7 +13,7 @@ from app.api.dependencies import (
     get_client_ip,
     require_csrf,
 )
-from app.core.pagination import decode_post_cursor
+from app.core.pagination import MAX_PUBLIC_ID, decode_post_cursor
 from app.schemas.threads import PostCreate, PostSummary, SelfDeleteRequest, ThreadPageResponse
 from app.services.media_policy import MediaPolicyError
 from app.services.posting_claims import PostingClaimError
@@ -44,6 +45,8 @@ async def get_thread(
     """первый пост и страница последних или более старых ответов"""
 
     post_cursor = decode_post_cursor(cursor, thread_id)
+    if not 1 <= thread_id <= MAX_PUBLIC_ID:
+        raise HTTPException(status_code=404, detail="thread not found")
     thread = await threads_service.get_thread(thread_id, post_cursor, limit)
     if thread is None:
         raise HTTPException(status_code=404, detail="thread not found")
@@ -65,12 +68,18 @@ async def create_post(
 
     # забаненные IP не могут создавать посты
     await check_ip_bans(request, ip_bans_repository)
+    if current_user is not None and (post_create.publication_key or post_create.author_mode):
+        await require_csrf(request)
 
     # rate limit постинга в тред
     await spam_service.check_post_limit(get_client_ip(request), thread_id)
 
     try:
         post = await threads_service.create_post(thread_id, post_create, current_user)
+    except UniqueViolationError as exc:
+        if exc.constraint_name != "publication_keys_pkey":
+            raise
+        raise HTTPException(status_code=409, detail={"code": "publication_already_used"}) from exc
     except PostingPermissionError as exc:
         raise HTTPException(
             status_code=exc.http_status,
@@ -118,6 +127,7 @@ async def self_delete_thread(
             raise HTTPException(
                 status_code=429,
                 detail={"code": "deletion_password_rate_limited"},
+                headers=exc.headers,
             ) from exc
     try:
         deleted = await service.delete_thread(thread_id, current_user, deletion.deletion_password)

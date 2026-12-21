@@ -7,7 +7,14 @@ from typing import Protocol
 
 from asyncpg import Pool
 
-from app.core.site_settings import BackupSettings, SiteSettings, get_default_site_settings
+from app.core.site_settings import (
+    AppearanceSettings,
+    BackupSettings,
+    SiteSettings,
+    get_default_site_settings,
+)
+
+SETTINGS_WRITE_LOCK = 639650
 
 
 # строка с key и value, которую возвращает postgresql
@@ -59,22 +66,48 @@ async def load_backup_settings(pool: Pool) -> BackupSettings:
     return BackupSettings.model_validate_json(value) if value is not None else BackupSettings()
 
 
-async def save_site_settings(pool: SiteSettingsSavePool, settings: SiteSettings) -> None:
+async def load_appearance(pool: Pool) -> AppearanceSettings:
+    value = await pool.fetchval("SELECT value FROM site_settings WHERE key='appearance'")
+    return (
+        AppearanceSettings.model_validate_json(value) if value is not None else AppearanceSettings()
+    )
+
+
+async def save_site_settings(
+    pool: SiteSettingsSavePool, settings: SiteSettings, actor_id: int | None = None,
+) -> None:
     """сохранить все группы настроек в postgresql"""
 
     # запрос старого клиента без группы backup сохраняет текущее расписание
     excluded = set() if "backup" in settings.model_fields_set else {"backup"}
     async with pool.acquire() as connection:
         async with connection.transaction():
+            await connection.execute("SELECT pg_advisory_xact_lock($1)", SETTINGS_WRITE_LOCK)
             for key, value in settings.model_dump(exclude=excluded).items():
+                if key == "statistics":
+                    value = (settings.statistics.model_dump(exclude_unset=True)
+                             if "statistics" in settings.model_fields_set else {})
+                if key == "popular":
+                    value = (settings.popular.model_dump(exclude_unset=True)
+                             if "popular" in settings.model_fields_set else {})
                 await connection.execute(
                     """
                     INSERT INTO site_settings (key, value)
                     VALUES ($1, $2::jsonb)
                     ON CONFLICT (key) DO UPDATE
-                    SET value = EXCLUDED.value,
+                    SET value = CASE WHEN EXCLUDED.key = 'appearance' THEN EXCLUDED.value ||
+                        jsonb_build_object('logo_path', site_settings.value->'logo_path',
+                                           'favicon_path', site_settings.value->'favicon_path')
+                        WHEN EXCLUDED.key = 'statistics' THEN site_settings.value || EXCLUDED.value
+                        WHEN EXCLUDED.key = 'popular' THEN site_settings.value || EXCLUDED.value
+                        ELSE EXCLUDED.value END,
                         updated_at = now()
                     """,
                     key,
                     json.dumps(value, ensure_ascii=False),
+                )
+            if actor_id is not None:
+                await connection.execute(
+                    "INSERT INTO moderation_log (actor_id, action, target_type, target_id) "
+                    "VALUES ($1, 'update_site_settings', 'site', 0)", actor_id,
                 )

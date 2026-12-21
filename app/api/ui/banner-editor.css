@@ -1,0 +1,12 @@
+.banner-editor { display: grid; gap: .5rem; min-width: 0; width: 100%; }
+.banner-editor [hidden] { display: none !important; }
+.banner-editor h3, .banner-editor p { margin: 0; }
+.banner-editor label { display: grid; gap: .25rem; min-width: 0; }
+.banner-editor input[type=file], .banner-editor input[type=range] { width: 100%; }
+.banner-editor input[type=range] { accent-color: var(--accent); }
+.banner-editor-current, .banner-crop { width: 100%; aspect-ratio: 4 / 1; object-fit: cover; border: 1px solid var(--border); border-radius: var(--control-radius, var(--radius)); }
+.banner-crop { touch-action: none; cursor: grab; }
+.banner-crop:active { cursor: grabbing; }
+.banner-crop-controls { display: grid; gap: .4rem; }
+.banner-editor button { justify-self: start; }
+.banner-editor-status[role=alert] { color: var(--error); }

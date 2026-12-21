@@ -6,12 +6,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from asyncpg import Pool
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
+from app.api.account_feature_privacy import AccountFeaturePrivacyMiddleware
 from app.api.admin_ui import router as admin_ui_router
 from app.api.maintenance import MaintenanceMiddleware
 from app.api.media_delivery import router as media_delivery_router
+from app.api.search_privacy import SearchPrivacyMiddleware
 from app.api.system import router as system_router
+from app.api.v1.auth import handle_error_detail, register
 from app.api.v1.router import router as api_v1_router
 from app.api.v1.ws import router as ws_router
 from app.core.config import get_settings
@@ -109,6 +114,28 @@ app = FastAPI(
 )
 
 app.add_middleware(MaintenanceMiddleware)
+app.add_middleware(SearchPrivacyMiddleware)
+app.add_middleware(AccountFeaturePrivacyMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """сообщить ошибку поля без пароля, токена и присланного тела"""
+
+    if request.scope.get("endpoint") is register:
+        for item in exc.errors():
+            if tuple(item["loc"]) == ("body", "handle"):
+                length = item["type"] in {"string_too_short", "string_too_long"}
+                code = "handle_length" if length else "handle_invalid"
+                detail = handle_error_detail(code, request.app.state.site_settings)
+                return JSONResponse(status_code=422, content={"detail": detail})
+
+    details = [
+        {"loc": item["loc"], "msg": item["msg"], "type": item["type"]}
+        for item in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": details})
+
 
 # подключаем служебные маршруты без версии
 app.include_router(system_router)

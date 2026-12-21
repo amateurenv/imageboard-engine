@@ -76,6 +76,8 @@ class StaffService:
                 if current is None:
                     return None
                 values = asdict(current)
+                values.pop("category_id")
+                values.pop("board_type")
                 values.update(board_update.model_dump(exclude_none=True))
                 updated = await self._boards_repository.update_board_in_transaction(
                     connection, **values
@@ -153,10 +155,10 @@ class StaffService:
                     connection, actor_id, "delete_post", "post", post_id, reason=reason
                 )
 
-    async def save_settings(self, settings: SiteSettings) -> None:
+    async def save_settings(self, settings: SiteSettings, actor_id: int | None = None) -> None:
         """сохранить группы настроек в базу"""
 
-        await save_site_settings(self._postgres_pool, settings)
+        await save_site_settings(self._postgres_pool, settings, actor_id)
 
     def _to_management(self, board: BoardDetailRecord) -> BoardManagement:
         """запись репозитория в схему ответа админки"""
@@ -170,6 +172,8 @@ class StaffService:
             is_nsfw=board.is_nsfw,
             media_overrides=BoardMediaOverrides.model_validate(board.media_overrides),
             telegram_sync_warning=self._telegram_sync_warning(board.media_overrides),
+            category_id=board.category_id,
+            board_type=board.board_type,
         )
 
     @staticmethod
